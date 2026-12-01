@@ -288,20 +288,25 @@ def get_email(
     size = validate.integer("max_chars", max_chars, 1, validate.MAX_CHARS_MAX)
     account = _account_of(mid)
     message, whole = pool.run(account, lambda box: imap.fetch_message(box, mid))
-    if whole:
-        cache.put(_cache_key(mid), message, message.size_rfc822)
-    msg = imap.message_fields(message, mid, whole)
-    body = msg.pop("body")
-    atts = msg.pop("attachments")
-    note = msg.pop("note", None)
-    if body is None:
-        msg.update(body=None, body_chars=None, truncated=False, next_offset=None)
-    else:
-        msg.update(body=body[start : start + size], body_chars=len(body))
-        msg.update(_window(len(body), start, size))
-    msg["attachments"] = atts
-    if note:
-        msg["note"] = note
+    msg = imap.message_header_fields(message, mid)
+    if not whole:
+        msg.update(
+            body=None,
+            body_chars=None,
+            truncated=False,
+            next_offset=None,
+            attachments=None,
+            note="письмо больше 40 МБ, тело не загружено",
+        )
+        return msg
+    cache.put(_cache_key(mid), message, message.size_rfc822)
+    body = imap.body_text(message)
+    msg.update(
+        body=body[start : start + size],
+        body_chars=len(body),
+        attachments=attachments.metadata(message),
+        **_window(len(body), start, size),
+    )
     return msg
 
 

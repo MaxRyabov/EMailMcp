@@ -178,9 +178,11 @@ limit`.
 
 PDF and DOCX are parsed in a separate process per call, killed after 30 seconds.
 The process gets a memory limit: a Job Object of 1 GB on Windows, `RLIMIT_AS` of
-2 GB on Linux. **macOS has no memory limit**: its kernel does not enforce
-`RLIMIT_AS`, so only the size and time limits apply there. DOCX parts are capped
-at 50 MB unpacked and parsed without DTDs or entities. The last two downloaded
+2 GB on Linux. **macOS has no process memory limit** because its kernel does
+not enforce `RLIMIT_AS`. On all platforms, the worker rejects results over
+16,777,216 characters and the server accepts at most 64 MiB from the worker.
+DOCX parts are capped at 50 MB unpacked and parsed without DTDs or entities.
+The last two downloaded
 messages stay in memory for 5 minutes (not those over 25 MB), so reading several
 attachments of one message downloads it once.
 

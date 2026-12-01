@@ -9,6 +9,7 @@ attachments are decoded here: decoding has no parser to attack.
 
 from __future__ import annotations
 
+import json
 import multiprocessing
 import sys
 import threading
@@ -156,6 +157,9 @@ def run(job: dict, *, timeout: float = TIMEOUT, target: Callable = worker.main) 
     proc = ctx.Process(target=target, args=(there,), daemon=True, name="imap-mcp-extract")
     try:
         proc.start()
+    except BaseException:
+        here.close()
+        raise
     finally:
         there.close()
     answer: list[dict] = []
@@ -194,9 +198,22 @@ def run(job: dict, *, timeout: float = TIMEOUT, target: Callable = worker.main) 
 def _exchange(conn, job: dict, answer: list[dict]) -> None:
     try:
         conn.send(job)
-        answer.append(conn.recv())
+        try:
+            reply = conn.recv_bytes(maxlength=worker.MAX_REPLY_BYTES)
+        except OSError:
+            answer.append({"error": "parse error: ответ процесса прерван или превышает лимит"})
+            return
+        result = json.loads(reply)
+        if not isinstance(result, dict):
+            answer.append({"error": "parse error: неверный формат ответа процесса"})
+            return
+        answer.append(result)
     except (EOFError, OSError):
         pass  # the child died or was killed: no answer
+    except ValueError:
+        answer.append({"error": "parse error: неверный формат ответа процесса"})
+    except MemoryError:
+        answer.append({"error": "memory limit: не удалось получить ответ процесса разбора"})
 
 
 class _JobObject:

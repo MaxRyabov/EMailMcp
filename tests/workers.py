@@ -94,3 +94,12 @@ def _address_limit(job):
 def deaf(conn):
     """Never reads the job: the parent's send of a large job blocks."""
     time.sleep(60)
+
+
+def long_reply(conn):
+    def text(job):
+        if "max_chars" in job:
+            _extract_worker.MAX_TEXT_CHARS = job["max_chars"]
+        return {"text": "a" * 128}
+
+    _extract_worker.serve(conn, text)

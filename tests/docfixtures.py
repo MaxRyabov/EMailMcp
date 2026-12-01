@@ -38,6 +38,7 @@ def _image(writer: PdfWriter):
             _name("/BitsPerComponent"): NumberObject(8),
         }
     )
+    # pypdf has no public way to register a raw image XObject as an indirect stream.
     return writer._add_object(img)
 
 
@@ -59,7 +60,6 @@ def make_pdf(
             _name("/BaseFont"): _name("/Helvetica"),
         }
     )
-    font_ref = writer._add_object(font)
     for text in pages:
         page = writer.add_blank_page(612, 792)
         content = DecodedStreamObject()
@@ -69,8 +69,8 @@ def make_pdf(
         else:
             escaped = text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
             content.set_data(f"BT /F1 12 Tf 72 720 Td ({escaped}) Tj ET".encode("latin-1"))
-            resources = {_name("/Font"): DictionaryObject({_name("/F1"): font_ref})}
-        page[_name("/Contents")] = writer._add_object(content)
+            resources = {_name("/Font"): DictionaryObject({_name("/F1"): font})}
+        page.replace_contents(content.flate_encode())
         page[_name("/Resources")] = DictionaryObject(resources)
         page[_name("/MediaBox")] = ArrayObject([NumberObject(n) for n in (0, 0, 612, 792)])
     if user_password is not None or owner_password is not None:
@@ -103,7 +103,9 @@ def document_xml(body: str, prolog: str = "") -> bytes:
 
 
 def make_docx(blocks: list[str | list[list[str]]] | None = None, xml: bytes | None = None) -> bytes:
-    """A minimal DOCX: paragraphs (str) and tables (list of rows) in order."""
+    """A minimal DOCX from paragraphs and tables, or from raw document XML."""
+    if blocks is not None and xml is not None:
+        raise ValueError("pass either blocks or raw XML")
     if xml is None:
         body = "".join(_table(b) if isinstance(b, list) else _paragraph(b) for b in blocks or [])
         xml = document_xml(body)
@@ -120,9 +122,10 @@ def zip_bomb(unpacked: int = 2 * 1024**3, name: str = "word/document.xml") -> by
     zipfile would spend seconds deflating 2 GB, so one 16 MB block is compressed
     once and repeated: after Z_FULL_FLUSH no block refers to the one before it.
     """
-    chunk = b"\0" * (1 << 24)
-    if unpacked <= 0 or unpacked % len(chunk):
-        raise ValueError(f"unpacked must be a positive multiple of {len(chunk)}")
+    block_size = 1 << 24
+    if not 0 < unpacked < 2**32 or unpacked % block_size:
+        raise ValueError(f"unpacked must be a positive multiple of {block_size} below 4 GiB")
+    chunk = b"\0" * block_size
     count = unpacked // len(chunk)
     deflater = zlib.compressobj(9, zlib.DEFLATED, -15)
     block = deflater.compress(chunk) + deflater.flush(zlib.Z_FULL_FLUSH)
@@ -131,7 +134,7 @@ def zip_bomb(unpacked: int = 2 * 1024**3, name: str = "word/document.xml") -> by
     for _ in range(count):
         crc = zlib.crc32(chunk, crc)
     raw_name = name.encode()
-    size = count * len(chunk)
+    size = unpacked
     local = struct.pack(
         "<4sHHHHHIIIHH", b"PK\x03\x04", 20, 0, 8, 0, 0, crc, len(data), size, len(raw_name), 0
     )

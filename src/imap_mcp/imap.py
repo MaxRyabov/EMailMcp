@@ -17,7 +17,7 @@ from contextlib import contextmanager, suppress
 from imap_tools import MailBox, MailMessage
 from imap_tools.errors import UnexpectedCommandStatusError
 
-from . import attachments, htmltext, ids
+from . import htmltext, ids
 from .accounts import Account
 from .auth import CredentialUnavailable, credential_for
 from .guard import ReadOnlyMailBox
@@ -28,7 +28,6 @@ SNIPPET_LENGTH = 200
 SNIPPET_MAX_SIZE = 128 * 1024  # larger messages get no snippet (D10)
 SNIPPET_BUDGET = 3 * 1024 * 1024  # second-pass bytes per account and call
 BODY_MAX_SIZE = 40 * 1024 * 1024  # get_email does not download larger messages
-TOO_LARGE_NOTE = "письмо больше 40 МБ, тело не загружено"
 _UNSELECTABLE = ("\\noselect", "\\nonexistent")
 
 
@@ -220,10 +219,10 @@ def fetch_message(box: MailBox, mid: ids.MessageId) -> tuple[MailMessage, bool]:
     return msg, True
 
 
-def message_fields(msg: MailMessage, mid: ids.MessageId, whole: bool) -> dict:
-    """get_email fields; the body is the whole text, the caller cuts the window."""
+def message_header_fields(msg: MailMessage, mid: ids.MessageId) -> dict:
+    """Fields available from both a headers-only and a full message."""
     date = message_date(msg)
-    out = {
+    return {
         "account": mid.account,
         "id": str(mid),
         "folder": mid.folder,
@@ -237,8 +236,3 @@ def message_fields(msg: MailMessage, mid: ids.MessageId, whole: bool) -> dict:
         "message_id": msg.headers.get("message-id", [None])[0],
         "size": msg.size_rfc822,
     }
-    if whole:
-        out.update(body=body_text(msg), attachments=attachments.metadata(msg))
-    else:
-        out.update(body=None, attachments=None, note=TOO_LARGE_NOTE)
-    return out

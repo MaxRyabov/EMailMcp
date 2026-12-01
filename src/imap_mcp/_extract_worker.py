@@ -4,8 +4,8 @@ This module imports only the standard library, pypdf and defusedxml: never the
 server, mcp or the IMAP layer. The parent (attachments.py) starts `main` with the
 spawn method, puts the process under a memory limit and only then sends the job,
 so no parsing happens before the limit is in place. The limit exists on Windows
-(Job Object) and Linux (RLIMIT_AS); macOS does not enforce RLIMIT_AS, so there
-only the 15 MB input limit and the 30 s timeout apply (spec attachment-text).
+(Job Object) and Linux (RLIMIT_AS); macOS does not enforce RLIMIT_AS. The input
+limit, the reply limit and the timeout apply on all platforms.
 
 decode_text() and bom() are plain functions: the parent decodes text attachments
 itself, without a child process.
@@ -14,6 +14,7 @@ itself, without a child process.
 from __future__ import annotations
 
 import io
+import json
 import os
 import sys
 import zipfile
@@ -27,6 +28,9 @@ PDF_MAX_PAGES = 50
 DOCX_XML_MAX = 50 * 1024 * 1024  # unpacked bytes of the XML parts read
 LINUX_ADDRESS_SPACE = 2 * 1024**3  # RLIMIT_AS counts mapped libraries and stacks too
 ERROR_MAX = 300
+MAX_REPLY_BYTES = 64 * 1024 * 1024
+MAX_TEXT_CHARS = 16 * 1024 * 1024
+OUTPUT_LIMIT_ERROR = "too large: результат разбора вложения превышает лимит"
 
 NO_TEXT_LAYER = "no text layer, OCR not supported"
 OWNER_PASSWORD = "owner-password protected"
@@ -98,7 +102,12 @@ def serve(conn, handler: Callable[[dict], dict]) -> None:
             result = {"error": "memory limit: разбор превысил лимит памяти"}
         except Exception as e:  # noqa: BLE001 -- a broken file must not look like a crash
             result = {"error": f"parse error: {type(e).__name__}: {e}"[:ERROR_MAX]}
-        conn.send(result)
+        if len(result.get("text", "")) > MAX_TEXT_CHARS:
+            result = {"error": OUTPUT_LIMIT_ERROR}
+        reply = json.dumps(result, ensure_ascii=False).encode("utf-8", errors="backslashreplace")
+        if len(reply) > MAX_REPLY_BYTES:
+            reply = json.dumps({"error": OUTPUT_LIMIT_ERROR}).encode("ascii")
+        conn.send_bytes(reply)
     finally:
         conn.close()
 

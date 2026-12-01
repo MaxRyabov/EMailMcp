@@ -369,6 +369,20 @@ def test_child_dying_without_answer_is_an_error():
         attachments.run({}, target=workers.crashing)
 
 
+def test_worker_rejects_output_over_the_text_limit():
+    with pytest.raises(MailError, match="^too large:"):
+        attachments.run({"max_chars": 32}, target=workers.long_reply)
+
+
+def test_parent_rejects_reply_over_the_byte_limit(monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(_extract_worker, "MAX_REPLY_BYTES", 64)
+        with pytest.raises(MailError, match="^parse error: .*превышает лимит"):
+            attachments.run({}, target=workers.long_reply)
+    assert multiprocessing.active_children() == []
+    assert attachments.run({}, target=workers.long_reply)["text"] == "a" * 128
+
+
 def test_broken_pdf_is_an_error_not_a_crash():
     with pytest.raises(MailError, match="^parse error"):
         attachments.run({"kind": "pdf", "data": b"%PDF-1.4\nnot really"})
