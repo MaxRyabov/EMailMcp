@@ -7,7 +7,7 @@ the guard is the second barrier and must hold on its own.
 import ssl
 
 import pytest
-from fakeimap import verbs
+from fakeimap import FakeSocket, verbs
 from imap_tools import AND, MailMessageFlags
 
 from imap_mcp import guard
@@ -23,6 +23,45 @@ def test_password_imap_uses_verified_tls_by_default(box):
 def test_direct_guard_client_has_a_socket_timeout(sockets):
     with guard.ReadOnlyIMAP4_SSL("imap.example.com"):
         assert sockets[-1].timeout == 30
+
+
+def test_imap_rejects_cumulative_literal_length_before_reading(client, sock, monkeypatch):
+    monkeypatch.setattr(guard, "_MAX_RESPONSE_LITERAL_BYTES", 3)
+    read = guard.TracedIMAP4_SSL.read
+    reads = []
+
+    def tracked_read(self, size):
+        reads.append(size)
+        return read(self, size)
+
+    monkeypatch.setattr(guard.TracedIMAP4_SSL, "read", tracked_read)
+    monkeypatch.setitem(
+        sock.UNTAGGED,
+        b"UID FETCH",
+        b"* 1 FETCH (BODY[HEADER] {2}\r\nab)\r\n* 2 FETCH (BODY[HEADER] {2}\r\ncd)\r\n",
+    )
+    with pytest.raises(guard.ImapResponseTooLarge, match="3 байт"):
+        client.uid("FETCH", "1:2", "(BODY.PEEK[HEADER])")
+    assert reads == [2]
+    assert sock.closed and client.broken
+
+
+def test_imap_literal_budget_resets_for_each_command(client, sock, monkeypatch):
+    monkeypatch.setattr(guard, "_MAX_RESPONSE_LITERAL_BYTES", 2)
+    monkeypatch.setitem(sock.UNTAGGED, b"UID FETCH", b"* 1 FETCH (BODY[HEADER] {2}\r\nab)\r\n")
+    for _ in range(2):
+        status, response = client.uid("FETCH", "1", "(BODY.PEEK[HEADER])")
+        assert status == "OK"
+        assert response[0][1] == b"ab"
+    assert not client.broken
+
+
+def test_imap_rejects_oversized_greeting_and_closes_socket(sockets, monkeypatch):
+    monkeypatch.setattr(guard, "_MAX_RESPONSE_LITERAL_BYTES", 3)
+    monkeypatch.setattr(FakeSocket, "GREETING", b"* OK {4}\r\ntest\r\n")
+    with pytest.raises(guard.ImapResponseTooLarge, match="3 байт"):
+        guard.ReadOnlyIMAP4_SSL("imap.example.com")
+    assert sockets[-1].closed
 
 
 @pytest.mark.parametrize(

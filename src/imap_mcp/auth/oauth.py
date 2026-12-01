@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 from imap_tools import BaseMailBox
 from imap_tools.errors import MailboxLoginError
 
-from ..guard import ReadOnlyMailBox
+from ..guard import ImapResponseTooLarge, ReadOnlyMailBox
 from ..redact import redact, register
 from . import http, store
 from .base import CredentialUnavailable, OfflineStatus, fingerprint
@@ -282,7 +282,7 @@ def trial_login(account: Account, profile: ProviderProfile, token: str, trace: T
         raise AuthFailed("неразрешённый IMAP-адрес для OAuth")
     try:
         box = ReadOnlyMailBox(account.host, port=account.port, tracer=trace)
-    except (OSError, imaplib.IMAP4.error) as e:
+    except (OSError, imaplib.IMAP4.error, ImapResponseTooLarge) as e:
         raise AuthFailed(
             f"IMAP {account.host}:{account.port} недоступен: {type(e).__name__}"
         ) from None
@@ -365,7 +365,7 @@ def forget(account: Account, out: Callable[[str], None], trace: Trace = None) ->
         out(f"отзыв невозможен без client_secret; {manual}")
     elif tokens is not None:
         try:
-            http.post_form(
+            response = http.post_form(
                 profile.revoke_url,
                 {
                     "access_token": tokens.access_token,
@@ -374,9 +374,13 @@ def forget(account: Account, out: Callable[[str], None], trace: Trace = None) ->
                 },
                 trace,
             )
-            out("токен отозван у провайдера")
         except (http.ProviderError, http.NetworkError) as e:
             out(f"отзыв не удался ({e}); {manual}")
+        else:
+            if response.get("status") == "ok":
+                out("токен отозван у провайдера")
+            else:
+                out(f"провайдер не подтвердил отзыв; {manual}")
 
     try:
         deleted = store.delete_tokens(account.key) | store.delete_client_secret(account.key)

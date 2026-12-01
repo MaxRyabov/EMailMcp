@@ -190,6 +190,9 @@ def test_missing_or_invalid_auth_fields(write_config, entry, error):
         "refresh_token",
         "token",
         "api_key",
+        "pwd",
+        "passwd",
+        "Client-Secret",
     ],
 )
 def test_account_config_refuses_inline_credentials_without_echoing_them(write_config, field):
@@ -198,6 +201,25 @@ def test_account_config_refuses_inline_credentials_without_echoing_them(write_co
     error = broken(accounts.load())["work"]
     assert f"{field} is not allowed" in error
     assert secret not in error
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        'oauth.client_secret = "sample-inline-credential"',
+        'extensions = [{client_secret = "sample-inline-credential"}]',
+    ],
+)
+def test_account_config_refuses_nested_credentials_without_echoing_them(write_config, entry):
+    write_config(UPSTREAM + entry + "\n")
+    error = broken(accounts.load())["work"]
+    assert "client_secret is not allowed" in error
+    assert "sample-inline-credential" not in error
+
+
+def test_account_config_allows_other_nested_metadata(write_config):
+    write_config(UPSTREAM + 'metadata.note = "operator note"\n')
+    assert accounts.get_account("work").auth == "password"
 
 
 def test_unknown_provider_lists_supported(write_config):
@@ -275,6 +297,19 @@ def test_config_is_reread_when_mtime_changes(write_config):
     stat = path.stat()
     os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
     assert [a.key for a in accounts.all_accounts()] == ["work", "home"]
+
+
+def test_config_is_reread_after_atomic_replacement_with_same_mtime(write_config):
+    path = write_config(UPSTREAM)
+    assert [a.key for a in accounts.all_accounts()] == ["work"]
+
+    original = path.stat()
+    replacement = path.with_suffix(".tmp")
+    replacement.write_text(UPSTREAM.replace("work", "home"), encoding="utf-8")
+    os.utime(replacement, ns=(original.st_atime_ns, original.st_mtime_ns))
+    replacement.replace(path)
+
+    assert [a.key for a in accounts.all_accounts()] == ["home"]
 
 
 def test_unchanged_config_is_cached(write_config, monkeypatch):

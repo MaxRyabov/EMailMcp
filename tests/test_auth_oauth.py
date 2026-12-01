@@ -21,7 +21,7 @@ from fakehttp import FakeOpener, reply
 from fakeimap import FakeSocket, verbs
 from keyring.backends import fail
 
-from imap_mcp import accounts, imap
+from imap_mcp import accounts, guard, imap
 from imap_mcp.auth import CredentialUnavailable, http, oauth, store
 from imap_mcp.auth.profiles import PROVIDERS, YANDEX
 from imap_mcp.guard import ReadOnlyIMAP4_SSL, ReadOnlyMailBox
@@ -371,6 +371,18 @@ def test_failed_certificate_check_aborts_oauth_trial_without_saving(account, ope
     assert store.load_tokens(account.key) is None
 
 
+def test_oversized_greeting_aborts_oauth_without_saving(account, opener, sockets, monkeypatch):
+    monkeypatch.setattr(guard, "_MAX_RESPONSE_LITERAL_BYTES", 1)
+    monkeypatch.setattr(FakeSocket, "GREETING", b"* OK {2}\r\nab\r\n")
+
+    with pytest.raises(oauth.AuthFailed, match="ImapResponseTooLarge"):
+        authorize(account, opener, reply(200, TOKEN_RESPONSE))
+
+    assert sockets[-1].closed
+    assert b"AUTHENTICATE" not in verbs(sockets[-1])
+    assert store.load_tokens(account.key) is None
+
+
 def test_oauth_login_refuses_a_mailbox_at_another_host(account, sockets):
     store_tokens(1)
     box = ReadOnlyMailBox("mail.example.invalid")
@@ -525,6 +537,21 @@ def test_forget_failed_revoke_still_deletes(account, opener, memory_keyring):
     out = []
     oauth.forget(account, out.append)
     assert "отзыв не удался" in out[0] and "unsupported_token_type" in out[0]
+    assert memory_keyring.data == {}
+
+
+@pytest.mark.parametrize("response", [{}, {"status": "error"}])
+def test_forget_does_not_claim_success_without_provider_confirmation(
+    account, opener, memory_keyring, response
+):
+    store_tokens(100)
+    store.save_client_secret("yandex", "client-secret-value")
+    opener.script[YANDEX.revoke_url] = [reply(200, response)]
+    out = []
+    oauth.forget(account, out.append)
+    assert "провайдер не подтвердил отзыв" in out[0]
+    assert "https://id.yandex.ru/personal/data-access" in out[0]
+    assert "токен отозван у провайдера" not in out
     assert memory_keyring.data == {}
 
 

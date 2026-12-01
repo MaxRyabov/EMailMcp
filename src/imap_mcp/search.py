@@ -21,6 +21,7 @@ from .pool import MailError
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _FIELDS = ("FROM", "SUBJECT", "TEXT")
 _UID_TOKEN = re.compile(rb"\S+")
+_MAX_UID = 2**32 - 1
 
 
 def criteria(query: str | None, since: dt.date | None, unread_only: bool):
@@ -48,7 +49,7 @@ def uids(
     if limit <= 0:
         return []
     if query is None or query.isascii():
-        candidates = map(int, box.uids(criteria(query, since, unread_only)))
+        candidates = map(_parse_uid, box.uids(criteria(query, since, unread_only)))
     else:
         candidates = _utf8_uids(box, query, since, unread_only)
     return _latest_unique(candidates, limit)
@@ -70,11 +71,19 @@ def _utf8_uids(box: MailBox, query: str, since: dt.date | None, unread_only: boo
         for line in data:
             if line:
                 for match in _UID_TOKEN.finditer(line):
-                    yield int(match.group())
+                    yield _parse_uid(match.group())
+
+
+def _parse_uid(value: str | bytes) -> int:
+    if len(value) <= 10 and value.isascii() and value.isdigit():
+        uid = int(value)
+        if 0 < uid <= _MAX_UID:
+            return uid
+    raise MailError("сервер вернул недопустимый UID в ответе SEARCH")
 
 
 def _latest_unique(candidates: Iterable[int], limit: int) -> list[int]:
-    """Track only the largest distinct UIDs seen so far, even across three replies."""
+    """Track only the largest distinct UIDs across all replies."""
     retained: set[int] = set()
     heap: list[int] = []
     for uid in candidates:

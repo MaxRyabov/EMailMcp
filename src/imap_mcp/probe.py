@@ -12,7 +12,7 @@ from contextlib import AbstractContextManager, contextmanager, suppress
 from imap_tools import BaseMailBox
 from imap_tools.errors import ImapToolsError
 
-from ._imap_trace import TracedIMAP4_SSL, default_imap_tls_context
+from ._imap_trace import TracedIMAP4_SSL, default_imap_tls_context, terminal_safe
 from .accounts import Account
 from .auth import CredentialProvider, CredentialUnavailable, credential_for
 from .redact import MASK, redact, register
@@ -166,7 +166,7 @@ def _rollback(
             try:
                 _delete_folder(client, folder, out)
                 return
-            except (OSError, imaplib.IMAP4.abort, KeyboardInterrupt):
+            except (OSError, imaplib.IMAP4.abort):
                 # The DELETE may or may not have reached the server.
                 pass
         with suppress(Exception):
@@ -176,8 +176,11 @@ def _rollback(
                 _delete_folder(fresh, folder, out)
             else:
                 out(f"После переподключения папка {folder} не найдена.")
-    except (*_ERRORS, KeyboardInterrupt) as e:
-        out(f"Проверьте и удалите пробную папку {folder} вручную: {redact(e)}")
+    except KeyboardInterrupt:
+        out(f"Проверьте и удалите пробную папку {folder} вручную, если она осталась.")
+        raise
+    except _ERRORS as e:
+        out(f"Проверьте и удалите пробную папку {folder} вручную: {terminal_safe(redact(e))}")
 
 
 def _write_probes(
@@ -194,10 +197,17 @@ def _write_probes(
         if folder in leftovers:
             raise ProbeError("Сгенерированное имя уже занято. Запустите проверку снова.")
         session_usable = False
+        create_status = None
         try:
-            status, data = client.run_probe("CREATE", folder)
-            results["CREATE"] = status
-            _print_reply(out, f"CREATE {folder}", status, data)
+            create_status, data = client.run_probe("CREATE", folder)
+            collision = create_status in REFUSALS and any(
+                item and item.upper().startswith(b"[ALREADYEXISTS]") for item in data
+            )
+            if not collision:
+                results["CREATE"] = create_status
+            _print_reply(out, f"CREATE {folder}", create_status, data)
+            if collision:
+                raise ProbeError("Сгенерированное имя уже занято. Запустите проверку снова.")
 
             status, data = client.run_probe("SELECT", "INBOX")
             results["SELECT"] = status
@@ -216,15 +226,18 @@ def _write_probes(
                     _print_reply(out, command, status, data)
             session_usable = True
         finally:
-            _rollback(open_session, client, folder, results.get("CREATE"), session_usable, out)
+            _rollback(open_session, client, folder, create_status, session_usable, out)
 
 
 def _report(out: Callable[[str], None], results: dict[str, str]) -> int:
-    checked = ", ".join(results) or "нет"
+    probes = ("CREATE", "UID STORE")
+    checked = ", ".join(op for op in probes if op in results) or "нет"
     unchecked = ["APPEND", "COPY", "EXPUNGE", "DELETE существующих папок"]
-    unchecked[:0] = [op for op in ("CREATE", "SELECT", "UID STORE") if op not in results]
+    unchecked[:0] = [op for op in probes if op not in results]
     out(f"Проверено: {checked}. Не проверено: {', '.join(unchecked)}.")
-    accepted = [op for op in ("CREATE", "UID STORE") if results.get(op) == "OK"]
+    if "SELECT" in results:
+        out(f"Диагностика: SELECT INBOX → {results['SELECT']}.")
+    accepted = [op for op in probes if results.get(op) == "OK"]
     if accepted:
         out(
             f"Сервер разрешил: {', '.join(accepted)}. "
@@ -282,5 +295,5 @@ def verify_readonly(
     except KeyboardInterrupt:
         out("Проверка прервана.")
     except _ERRORS as e:
-        out(f"Ошибка проверки: {type(e).__name__}: {redact(e)}")
+        out(f"Ошибка проверки: {type(e).__name__}: {terminal_safe(redact(e))}")
     return _report(out, results)

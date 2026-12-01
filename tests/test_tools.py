@@ -5,11 +5,11 @@ import json
 
 import pytest
 from fakeimap import command_verb
-from fakemail import make_message
+from fakemail import FakeMailSocket, make_message
 from mcp.client import Client
 from mcp.server.mcpserver.exceptions import ToolError
 
-from imap_mcp import accounts, ids, search, server
+from imap_mcp import accounts, guard, ids, search, server
 
 SEEN = ("\\Seen",)
 
@@ -288,6 +288,18 @@ def test_ascii_search_is_one_command_without_literal(mail):
     )
 
 
+@pytest.mark.parametrize("query, bad_uid", [("invoice", b"4294967296"), ("счёт", b"bad")])
+def test_search_reports_invalid_uid_as_an_account_error(mail, monkeypatch, query, bad_uid):
+    monkeypatch.setattr(
+        FakeMailSocket, "_search", lambda self, args: b"* SEARCH 1 " + bad_uid + b"\r\n"
+    )
+    response = server.search_emails(query, account="alpha")
+    assert response["rows"] == [] and response["errors"] == [
+        {"account": "alpha", "error": "сервер вернул недопустимый UID в ответе SEARCH"}
+    ]
+    assert not mail["alpha"].fetches
+
+
 def test_ascii_search_quotes_each_operand(mail):
     alpha = mail["alpha"]
     server.search_emails(r'quote " and \ slash (literal)*', account="alpha")
@@ -365,6 +377,20 @@ def test_get_email_html_only(mail):
     html = "<style>td{}</style><table><tr><td>Сумма</td><td>500</td></tr></table>"
     mail["alpha"].add(make_message(text=None, html=html))
     assert server.get_email(first_id())["body"] == "Сумма 500"
+
+
+def test_get_email_rejects_literal_larger_than_reported_message_size(mail, monkeypatch):
+    monkeypatch.setattr(guard, "_MAX_RESPONSE_LITERAL_BYTES", 512)
+    mailbox = mail["alpha"]
+    stored = mailbox.add(make_message(text="x" * 2048), size=1)
+    message_id = ids.make("alpha", "INBOX", mailbox.folders["INBOX"].uidvalidity, stored.uid)
+
+    result = call("get_email", {"id": message_id})
+
+    assert result.is_error
+    assert "литералы ответа IMAP превышают лимит 512 байт" in result.content[0].text
+    assert len(mailbox.sockets) == 1
+    assert mailbox.sockets[0].closed
 
 
 def test_get_email_very_large_message(mail):

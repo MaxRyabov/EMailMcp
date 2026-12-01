@@ -6,7 +6,7 @@ from the system keyring (auth/store.py).
 
 The file is parsed account by account: a broken entry gets status
 `config-error: <reason>` and the others keep working. The registry is re-read
-when the file's mtime changes, so edits apply without a restart.
+when the file changes or is replaced, so edits apply without a restart.
 """
 
 from __future__ import annotations
@@ -31,7 +31,10 @@ AUTH_METHODS = ("password", "oauth")
 _INLINE_CREDENTIAL_FIELDS = frozenset(
     {
         "password",
+        "passwd",
+        "pwd",
         "app_password",
+        "secret",
         "client_secret",
         "access_token",
         "refresh_token",
@@ -96,6 +99,21 @@ class Registry:
     broken: list[BrokenAccount]
 
 
+def _inline_credential_field(raw: dict) -> str | None:
+    pending: list[dict | list] = [raw]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            for key, child in value.items():
+                if key.lower().replace("-", "_") in _INLINE_CREDENTIAL_FIELDS:
+                    return key
+                if isinstance(child, (dict, list)):
+                    pending.append(child)
+        else:
+            pending.extend(child for child in value if isinstance(child, (dict, list)))
+    return None
+
+
 def _parse(raw: object) -> Account:
     """One validated account; raises AccountConfigError with a short reason."""
     if not isinstance(raw, dict):
@@ -109,9 +127,8 @@ def _parse(raw: object) -> Account:
         raise AccountConfigError(
             "scope is not allowed: access rights come only from the provider profile"
         )
-    for field in raw:
-        if field.lower() in _INLINE_CREDENTIAL_FIELDS:
-            raise AccountConfigError(f"{field} is not allowed: keep secrets outside accounts.toml")
+    if field := _inline_credential_field(raw):
+        raise AccountConfigError(f"{field} is not allowed: keep secrets outside accounts.toml")
     auth = raw.get("auth", "password")
     if auth not in AUTH_METHODS:
         expected = ", ".join(AUTH_METHODS)
@@ -206,15 +223,20 @@ def parse(path: Path, raw: dict) -> Registry:
 
 
 _cache_lock = threading.Lock()
-_cache: tuple[Path, int, Registry] | None = None
+type _ConfigStamp = tuple[int, int, int, int]
+_cache: tuple[Path, _ConfigStamp, Registry] | None = None
+
+
+def _config_stamp(stat: os.stat_result) -> _ConfigStamp:
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
 
 
 def load() -> Registry:
-    """The registry for the current config file, re-read when its mtime changes."""
+    """The registry for the current config file, re-read when it changes."""
     global _cache
     path = config_path()
     try:
-        mtime = path.stat().st_mtime_ns
+        stamp = _config_stamp(path.stat())
     except FileNotFoundError:
         raise ConfigError(
             f"no account config at {path}; copy accounts.example.toml to "
@@ -224,10 +246,11 @@ def load() -> Registry:
     except OSError as e:  # no access, a file where a directory should be, ...
         raise ConfigError(f"cannot read account config {path}: {type(e).__name__}") from None
     with _cache_lock:
-        if _cache is not None and _cache[0] == path and _cache[1] == mtime:
+        if _cache is not None and _cache[0] == path and _cache[1] == stamp:
             return _cache[2]
     try:
         with path.open("rb") as fh:
+            stamp = _config_stamp(os.fstat(fh.fileno()))
             raw = tomllib.load(fh)
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
         raise ConfigError(f"account config {path} is not valid TOML: {e}") from None
@@ -235,7 +258,7 @@ def load() -> Registry:
         raise ConfigError(f"cannot read account config {path}: {type(e).__name__}") from None
     registry = parse(path, raw)
     with _cache_lock:
-        _cache = (path, mtime, registry)
+        _cache = (path, stamp, registry)
     return registry
 
 

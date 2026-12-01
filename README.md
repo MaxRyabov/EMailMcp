@@ -37,7 +37,8 @@ git clone https://github.com/MaxRyabov/EMailMcp
 cd EMailMcp
 cp accounts.example.toml accounts.toml
 $EDITOR accounts.toml           # add your accounts
-IFS= read -rs -p 'IMAP app password: ' PERSONAL_IMAP_PASSWORD
+printf 'IMAP app password: '
+IFS= read -rs PERSONAL_IMAP_PASSWORD
 printf '\n'
 export PERSONAL_IMAP_PASSWORD
 uv run imap-mcp                 # starts the MCP server on stdio
@@ -205,6 +206,8 @@ converted, hidden elements removed and marked). Long bodies come in windows of
 `offset=next_offset` while `truncated` is true. Reading does not mark it read.
 Each attachment comes with `index`, `filename`, `content_type`, `size`, `inline`
 and `extractable` (with a `reason` when false); contents are never included.
+The server skips loading messages reported as larger than 40 MiB. It also
+closes the IMAP connection if a command's response exceeds 40 MiB of literal data.
 
 **`get_attachment_text(id, index, offset?, max_chars?)`** the text of one
 attachment: PDF (the first 50 pages, `pages_total` and `pages_read`), DOCX
@@ -242,16 +245,17 @@ if cleanup fails. A separate client runs the probes, outside the MCP server.
 The trace masks credentials. It can still contain mailbox details such as folder
 names, message UIDs and server replies. Share only anonymized outcomes.
 
-Exit code 0 means the provider denied `CREATE` and either denied `UID STORE`
-or returned `NO` on `SELECT INBOX`. In the latter case the command reports
-`UID STORE` as untested because the provider prevented selecting the folder.
-These replies describe what happened during the probe and can have causes
-other than OAuth permissions. Use a test mailbox or a mailbox you can control
-exclusively for the run. `SELECT` and `STORE` can affect server metadata, and
+Exit code 0 records a `NO` or `BAD` reply to `CREATE` and either a refusal of
+`UID STORE` or a `NO` reply to `SELECT INBOX`. In the latter case the command
+reports `UID STORE` as untested. Check the per-command results for probe
+coverage and keep in mind that these replies can have several causes.
+Use a test mailbox or a mailbox you can control exclusively for the run.
+`SELECT` and `STORE` can affect server metadata, and
 other sessions can change the flag between the search and the probe.
 Code 1 names the operations the provider answered with a tagged `OK`. For those
 operations, the MCP command guard supplies the read-only protection.
-Code 2 means the check was incomplete. The probe leaves
+Code 2 means the check was incomplete, for example when `CREATE` reported a
+folder name collision. The probe leaves
 `APPEND`, `COPY`, `EXPUNGE`, and deletion of existing folders untested.
 
 Treat message contents and attachment text as untrusted. Tool descriptions

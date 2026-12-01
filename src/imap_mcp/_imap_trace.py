@@ -20,6 +20,13 @@ def default_imap_tls_context() -> ssl.SSLContext:
     return context
 
 
+def terminal_safe(text: str) -> str:
+    """Keep printable text and visibly escape controls, including line separators."""
+    if text.isprintable():
+        return text
+    return "".join(char if char.isprintable() else repr(char)[1:-1] for char in text)
+
+
 class TracedIMAP4_SSL(imaplib.IMAP4_SSL):  # noqa: N801 -- mirrors imaplib.IMAP4_SSL
     def __init__(self, *args, tracer: Callable[[str], None] | None = None, **kwargs):
         # Set before imaplib reads the greeting.
@@ -32,7 +39,8 @@ class TracedIMAP4_SSL(imaplib.IMAP4_SSL):  # noqa: N801 -- mirrors imaplib.IMAP4
         if self.tracer:
             try:
                 safe = redact(message)
-                self.tracer(f"IMAP < {safe!r}" if isinstance(message, bytes) else safe)
+                line = f"IMAP < {safe!r}" if isinstance(message, bytes) else terminal_safe(safe)
+                self.tracer(line)
             except Exception:
                 # A failed trace sink must not interrupt a protocol operation.
                 self.tracer = None

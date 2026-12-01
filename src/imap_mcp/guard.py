@@ -23,6 +23,7 @@ from imap_tools import MailBox
 from ._imap_trace import TracedIMAP4_SSL, default_imap_tls_context
 
 _SOCKET_TIMEOUT = 30
+_MAX_RESPONSE_LITERAL_BYTES = 40 * 1024 * 1024
 
 # Commands allowed regardless of the selected folder.
 _SESSION_COMMANDS = frozenset(
@@ -68,6 +69,10 @@ class ReadOnlyViolation(Exception):
         self.reason = reason
 
 
+class ImapResponseTooLarge(Exception):
+    """The cumulative literal length declared by the server exceeded the limit."""
+
+
 class ReadOnlyIMAP4_SSL(TracedIMAP4_SSL):  # noqa: N801 -- mirrors imaplib.IMAP4_SSL
     """IMAP4_SSL that only lets read-only commands reach the socket."""
 
@@ -92,7 +97,19 @@ class ReadOnlyIMAP4_SSL(TracedIMAP4_SSL):  # noqa: N801 -- mirrors imaplib.IMAP4
             raise ValueError("IMAP requires certificate and hostname verification")
         if ssl_context.minimum_version < ssl.TLSVersion.TLSv1_2:
             raise ValueError("IMAP requires a minimum protocol version of TLS 1.2")
+        self._response_literal_bytes = 0
         super().__init__(host, port, ssl_context=ssl_context, timeout=timeout, tracer=tracer)
+
+    def read(self, size: int) -> bytes:
+        # imaplib calls read(size) after parsing a literal's declared size,
+        # before consuming its contents. RFC822.SIZE is checked separately.
+        if size > _MAX_RESPONSE_LITERAL_BYTES - self._response_literal_bytes:
+            self._fail()
+            raise ImapResponseTooLarge(
+                f"литералы ответа IMAP превышают лимит {_MAX_RESPONSE_LITERAL_BYTES} байт"
+            )
+        self._response_literal_bytes += size
+        return super().read(size)
 
     def _command(self, name, *args):
         try:
@@ -109,6 +126,7 @@ class ReadOnlyIMAP4_SSL(TracedIMAP4_SSL):  # noqa: N801 -- mirrors imaplib.IMAP4
             except BaseException:
                 self._fail()
                 raise
+        self._response_literal_bytes = 0
         return super()._command(name, *args)
 
     def _check(self, name, args) -> None:
