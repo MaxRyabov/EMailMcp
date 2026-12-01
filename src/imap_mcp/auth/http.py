@@ -61,9 +61,20 @@ class ProviderError(Exception):
 def _json(body: bytes) -> dict | None:
     try:
         data = json.loads(body)
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, RecursionError):
         return None
     return data if isinstance(data, dict) else None
+
+
+def _mask_response(value: object, secret_fields: Collection[str]) -> object:
+    if isinstance(value, dict):
+        return {
+            key: MASK if key.lower() in secret_fields else _mask_response(child, secret_fields)
+            for key, child in value.items()
+        }
+    if isinstance(value, list):
+        return [_mask_response(child, secret_fields) for child in value]
+    return value
 
 
 def post_form(
@@ -108,10 +119,18 @@ def post_form(
     # HTTPException: e.g. IncompleteRead when the connection drops mid-body.
     except (TimeoutError, OSError, HTTPException) as e:
         raise NetworkError(host, type(e).__name__) from None
-    if trace:
-        trace(redact(f"HTTP < {status} {payload.decode('utf-8', 'replace')}"))
-
     data = _json(payload)
+    if trace:
+        # Mask the entire value even if a known secret field comes back as an array or object.
+        visible_response = "ответ не JSON-объект"
+        if data is not None:
+            names = _SECRET_FIELDS.union(key.lower() for key in secret_fields)
+            try:
+                visible_response = json.dumps(_mask_response(data, names), ensure_ascii=False)
+            except RecursionError:
+                visible_response = "тело ответа слишком глубоко вложено"
+        trace(redact(f"HTTP < {status} {visible_response}"))
+
     if 400 <= status < 500 and data is not None and isinstance(data.get("error"), str):
         raise ProviderError(data["error"], data.get("error_description"))
     if status >= 300:

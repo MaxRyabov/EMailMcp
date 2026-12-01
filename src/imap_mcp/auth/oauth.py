@@ -189,6 +189,13 @@ def _fatal(profile: ProviderProfile, e: http.ProviderError) -> AuthFailed:
     return AuthFailed(text)
 
 
+def _response_text(response: dict, field: str) -> str:
+    value = response[field]
+    if not isinstance(value, str) or not value.strip() or not value.isprintable():
+        raise ValueError(f"invalid {field}")
+    return value
+
+
 def request_device_code(
     profile: ProviderProfile, account: Account, trace: Trace = None
 ) -> DeviceCode:
@@ -201,9 +208,9 @@ def request_device_code(
     try:
         resp = http.post_form(profile.device_code_url, fields, trace)
         dc = DeviceCode(
-            device_code=str(resp["device_code"]),
-            user_code=str(resp["user_code"]),
-            verification_url=str(resp[profile.verification_url_field]),
+            device_code=_response_text(resp, "device_code"),
+            user_code=_response_text(resp, "user_code"),
+            verification_url=_response_text(resp, profile.verification_url_field),
             interval=int(resp.get("interval", 5)),
             expires_in=int(resp["expires_in"]),
         )
@@ -267,15 +274,26 @@ def tokens_from_response(profile: ProviderProfile, resp: dict, now: float) -> st
                 f"провайдер выдал права «{granted}» вместо «{profile.scope}», токен не сохранён"
             )
     try:
+        access_token = _response_text(resp, "access_token")
+        if _response_text(resp, "token_type").lower() != "bearer":
+            raise ValueError("invalid token_type")
+        lifetime = resp["expires_in"]
+        if type(lifetime) is not int or lifetime <= 0:
+            raise ValueError("invalid expires_in")
+        expires_at = now + lifetime
+        dt.datetime.fromtimestamp(expires_at, dt.UTC)
+        refresh_token = (
+            _response_text(resp, "refresh_token") if resp.get("refresh_token") is not None else None
+        )
         tokens = store.Tokens(
-            access_token=str(resp["access_token"]),
-            refresh_token=str(resp["refresh_token"]) if resp.get("refresh_token") else None,
-            expires_at=now + int(resp["expires_in"]),
+            access_token=access_token,
+            refresh_token=refresh_token,
+            expires_at=expires_at,
             obtained_at=now,
             scope=profile.scope,
         )
-    except (KeyError, TypeError, ValueError):
-        raise AuthFailed("ответ провайдера без access_token или expires_in") from None
+    except (KeyError, ValueError, OverflowError, OSError):
+        raise AuthFailed("провайдер вернул неполный или неверный ответ на запрос токена") from None
     register(tokens.access_token, tokens.refresh_token)
     return tokens
 

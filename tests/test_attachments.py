@@ -112,6 +112,8 @@ def test_concrete_declared_type_against_signature_is_a_mismatch():
     [
         ("table.xlsx", OCTET, b"PK\x03\x04....xl/workbook.xml....", attachments.XLSX),
         ("logo.png", "image/png", b"\x89PNG\r\n\x1a\n" + b"\0" * 20, "image/png"),
+        ("fake.pdf", PDF, b"\xff\xd8\xff" + b"\0" * 8, "image/jpeg"),
+        ("fake.pdf", PDF, b"\x01\x02\x03", None),
         ("data.bin", OCTET, b"\x01\x02\x03", None),
         (
             "old.doc",

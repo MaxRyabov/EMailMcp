@@ -11,6 +11,10 @@
 - **WHEN** письмо содержит `invoice.pdf` (300 КБ) и встроенный `logo.png`
 - **THEN** `attachments` содержит два элемента: PDF с `extractable: true` и PNG с `inline: true`, `extractable: false`, `reason: "unsupported type"`
 
+#### Scenario: Причина недоступности извлечения
+- **WHEN** `extractable: false`
+- **THEN** `reason` SHALL иметь одно из трёх значений: `type mismatch` при конфликте сигнатуры PDF или DOCX с MIME-типом, `unsupported type` при неизвестном или неподдерживаемом формате, `too large` при превышении лимита 15 МиБ после успешной проверки типа. Ошибки разбора, включая `encrypted`, появляются при извлечении текста.
+
 ### Requirement: Определение типа вложения
 Тип вложения SHALL определяться по сигнатуре содержимого. Если сигнатура PDF или DOCX противоречит конкретному заявленному типу, инструмент SHALL вернуть `type mismatch` с обоими типами в тексте ошибки. Успешный ответ `get_attachment_text` SHALL содержать заявленный `content_type` и определённый `detected_type`.
 
@@ -26,6 +30,10 @@
 - **WHEN** заявленный тип — `application/octet-stream`, `application/x-download`, `application/force-download` или пустой
 - **THEN** заявленный тип MUST NOT влиять на определение типа вложения
 
+#### Scenario: MIME-псевдонимы PDF и DOCX
+- **WHEN** сигнатура указывает на PDF или DOCX
+- **THEN** клиент SHALL считать совместимыми с PDF типы `application/pdf`, `application/x-pdf` и `application/acrobat`. С DOCX совместимы его стандартный MIME-тип, `application/msword`, `application/zip` и `application/x-zip-compressed`.
+
 #### Scenario: PDF, присланный как octet-stream
 - **WHEN** вложение `act.pdf` имеет тип `application/octet-stream` и начинается с `%PDF-`
 - **THEN** вложение определяется как PDF, `extractable: true`
@@ -37,6 +45,10 @@
 #### Scenario: Подмена типа
 - **WHEN** вложение заявлено как `image/png`, а содержимое начинается с `%PDF-`
 - **THEN** `get_email` возвращает `extractable: false` и `reason: "type mismatch"`. `get_attachment_text` возвращает ошибку `type mismatch` с заявленным и определённым типом.
+
+#### Scenario: Неподдерживаемое содержимое под видом PDF
+- **WHEN** вложение заявлено как `application/pdf`, а сигнатура указывает на JPEG или содержимое не распознаётся
+- **THEN** `get_email` SHALL возвращать `reason: "unsupported type"`, а `get_attachment_text` SHALL сообщать об ошибке `unsupported type`.
 
 ### Requirement: Извлечение текста из вложения
 `get_attachment_text(id, index, offset=0, max_chars=20000)` SHALL возвращать текст вложения по непрозрачному `id` письма (см. `mail-tools`). Для PDF возвращается текст страниц, для DOCX — абзацы и таблицы в порядке документа. Ответ SHALL содержать `text`, `text_chars`, `truncated`, `next_offset`, `content_type`, `detected_type`, а для PDF также `pages_total` и `pages_read`. Верхняя граница `max_chars` — 40 000.

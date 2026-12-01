@@ -244,6 +244,50 @@ def test_invalid_device_code_timing_is_rejected(account, opener, field, value):
 
 
 @pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("device_code", None),
+        ("user_code", ""),
+        ("verification_url", {"url": "https://oauth.yandex.ru/device"}),
+        ("user_code", "code\x1b[0m"),
+    ],
+)
+def test_invalid_device_code_fields_abort_before_polling(account, opener, field, value):
+    response = {**DEVICE_CODE_RESPONSE, field: value}
+    opener.script[YANDEX.device_code_url] = [reply(200, response)]
+    output = []
+
+    with pytest.raises(oauth.AuthFailed, match="неполный ответ на запрос кода устройства"):
+        oauth.authorize(account, output.append)
+
+    assert output == []
+    assert not opener.fields(YANDEX.token_url)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("access_token", ""),
+        ("access_token", None),
+        ("refresh_token", ["token"]),
+        ("token_type", "other"),
+        ("token_type", None),
+        ("expires_in", 0),
+        pytest.param("expires_in", 10**400, id="expires-in-out-of-range"),
+        ("expires_in", 1.5),
+    ],
+)
+def test_invalid_token_response_aborts_before_imap(account, opener, sockets, field, value):
+    response = {**TOKEN_RESPONSE, field: value}
+
+    with pytest.raises(oauth.AuthFailed, match="неполный или неверный ответ на запрос токена"):
+        authorize(account, opener, reply(200, response))
+
+    assert sockets == []
+    assert store.load_tokens(account.key) is None
+
+
+@pytest.mark.parametrize(
     "code, text",
     [
         ("invalid_client", "client_id или client_secret"),

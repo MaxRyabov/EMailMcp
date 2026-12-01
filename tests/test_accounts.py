@@ -188,6 +188,8 @@ def test_missing_or_invalid_auth_fields(write_config, entry, error):
         "client_secret",
         "access_token",
         "refresh_token",
+        "oauth_token",
+        "Bearer-Token",
         "token",
         "api_key",
         "pwd",
@@ -219,7 +221,9 @@ def test_account_config_refuses_nested_credentials_without_echoing_them(write_co
 
 def test_account_config_allows_other_nested_metadata(write_config):
     write_config(UPSTREAM + 'metadata.note = "operator note"\n')
-    assert accounts.get_account("work").auth == "password"
+    account = accounts.get_account("work")
+    assert account.auth == "password"
+    assert "operator note" not in repr(account)
 
 
 def test_unknown_provider_lists_supported(write_config):

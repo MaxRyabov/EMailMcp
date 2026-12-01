@@ -432,18 +432,25 @@ def test_get_email_html_only(mail):
     assert server.get_email(first_id())["body"] == "Сумма 500"
 
 
-def test_get_email_rejects_literal_larger_than_reported_message_size(mail, monkeypatch):
-    monkeypatch.setattr(guard, "_MAX_RESPONSE_LITERAL_BYTES", 512)
+@pytest.mark.parametrize("literal_limit, rejected", [(512, True), (4096, False)])
+def test_get_email_applies_literal_limit_independently_of_reported_size(
+    mail, monkeypatch, literal_limit, rejected
+):
+    monkeypatch.setattr(guard, "_MAX_RESPONSE_LITERAL_BYTES", literal_limit)
     mailbox = mail["alpha"]
     stored = mailbox.add(make_message(text="x" * 2048), size=1)
     message_id = ids.make("alpha", "INBOX", mailbox.folders["INBOX"].uidvalidity, stored.uid)
 
     result = call("get_email", {"id": message_id})
 
-    assert result.is_error
-    assert "литералы ответа IMAP превышают лимит 512 байт" in result.content[0].text
-    assert len(mailbox.sockets) == 1
-    assert mailbox.sockets[0].closed
+    [original] = mailbox.sockets
+    assert result.is_error is rejected
+    assert original.closed is rejected
+    if rejected:
+        assert f"{guard.ImapLiteralLimitExceeded.__name__}:" in result.content[0].text
+    else:
+        message = json.loads(result.content[0].text)
+        assert message["body"] == "x" * 2048 and message["size"] == 1
 
 
 def test_get_email_very_large_message(mail):

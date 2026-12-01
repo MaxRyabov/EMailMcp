@@ -28,9 +28,10 @@ def test_uid_range_instead_of_id_is_rejected_without_imap(mail, mid):
     assert mail["alpha"].sockets == [] and mail["gmailish"].sockets == []
 
 
-def test_control_characters_in_query_are_rejected_without_imap(mail):
+@pytest.mark.parametrize("query", ["invoice\r\nDELETE INBOX", "счёт\r\nDELETE INBOX", "x\x00y"])
+def test_control_characters_in_query_are_rejected_without_imap(mail, query):
     with pytest.raises(ToolError, match="query: недопустимые управляющие символы"):
-        server.search_emails(query="счёт\r\nDELETE INBOX")
+        server.search_emails(query=query)
     assert mail["alpha"].sockets == [] and mail["gmailish"].sockets == []
 
 

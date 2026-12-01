@@ -38,6 +38,8 @@ _INLINE_CREDENTIAL_FIELDS = frozenset(
         "client_secret",
         "access_token",
         "refresh_token",
+        "oauth_token",
+        "bearer_token",
         "token",
         "api_key",
     }

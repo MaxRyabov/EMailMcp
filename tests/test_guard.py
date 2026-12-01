@@ -81,7 +81,7 @@ def test_imap_rejects_cumulative_line_size_and_closes_socket(client, sock, monke
     assert sock.closed and client.broken
 
 
-def test_imap_rejects_oversized_line_and_closes_socket(client, sock, monkeypatch):
+def test_imap_closes_socket_when_stdlib_rejects_single_line(client, sock, monkeypatch):
     monkeypatch.setattr(imaplib, "_MAXLINE", 1024)
     monkeypatch.setitem(sock.UNTAGGED, b"NOOP", b"* OK " + b"x" * 1024 + b"\r\n")
 

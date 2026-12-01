@@ -20,7 +20,8 @@ the selected backend with
 `uv run python -c "import keyring; print(keyring.get_keyring())"`. If it shows
 `ChainerBackend`, configure a specific protected backend before authorizing.
 A chain can include plaintext storage from `keyrings.alt`. A headless Linux
-session needs access to a credential service.
+session needs access to a credential service. Select a protected backend if
+the command reports a standalone plaintext backend, such as `PlaintextKeyring`.
 [Keyring backend setup](https://keyring.readthedocs.io/en/latest/)
 
 ## Why IMAP
@@ -42,7 +43,11 @@ $EDITOR accounts.toml           # add your accounts
   printf 'IMAP app password: '
   IFS= read -rs PERSONAL_IMAP_PASSWORD || exit 1
   printf '\n'
-  PERSONAL_IMAP_PASSWORD="$PERSONAL_IMAP_PASSWORD" uv run imap-mcp
+  if [ -z "$PERSONAL_IMAP_PASSWORD" ]; then
+    printf 'Enter an app password to start this example.\n' >&2
+    exit 1
+  fi
+  PERSONAL_IMAP_PASSWORD="$PERSONAL_IMAP_PASSWORD" uv run --locked imap-mcp
 )
 ```
 
@@ -112,8 +117,9 @@ All standard providers use port 993 (implicit TLS), the default. IMAP requires
 TLS 1.2 or newer. The client
 verifies the server certificate and hostname before authenticating. For a
 self-hosted mail server, use a certificate for its configured hostname.
-If you use a private CA, set `SSL_CERT_FILE` only for the process running
-imap-mcp to point to a PEM bundle containing the required trust roots.
+If you use a private CA, set `SSL_CERT_FILE` for the process running imap-mcp.
+It overrides the default OpenSSL CA file. Use a PEM bundle containing your
+private CA and the public roots required by other accounts in that process.
 
 ### Passwords
 
@@ -132,10 +138,10 @@ op run --env-file=op.env -- uv run imap-mcp
 
 For a dedicated mail workspace in VS Code, copy the
 [Claude Code workspace template](examples/claude-mail-workspace) and follow
-the [setup instructions](docs/yandex-setup.ru.md).
+the [VS Code setup instructions](docs/yandex-setup.ru.md#подключите-claude-code-в-vs-code).
 
 ```sh
-claude mcp add imap -- uv run --directory /path/to/imap-mcp imap-mcp
+claude mcp add imap -- uv run --locked --directory /path/to/EMailMcp imap-mcp
 ```
 
 Or in `.mcp.json` / your user MCP config:
@@ -145,7 +151,7 @@ Or in `.mcp.json` / your user MCP config:
   "mcpServers": {
     "imap": {
       "command": "uv",
-      "args": ["run", "--directory", "/path/to/imap-mcp", "imap-mcp"]
+      "args": ["run", "--locked", "--directory", "/path/to/EMailMcp", "imap-mcp"]
     }
   }
 }
@@ -250,8 +256,9 @@ if cleanup fails. A separate client runs the probes, outside the MCP server.
 The trace masks credentials. It can still contain mailbox details such as folder
 names, message UIDs and server replies. Share only anonymized outcomes.
 
-Exit code 0 records a `NO` or `BAD` reply to `CREATE` and either a refusal of
-`UID STORE` or a `NO` reply to `SELECT INBOX`. In the latter case the command
+Exit code 0 records a `NO` or `BAD` reply to `CREATE` without an explicit
+folder name collision and either a refusal of `UID STORE` or a `NO` reply
+to `SELECT INBOX`. In the latter case the command
 reports `UID STORE` as untested. Check the per-command results for probe
 coverage and keep in mind that these replies can have several causes.
 Use a test mailbox or a mailbox you can control exclusively for the run.

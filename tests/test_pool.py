@@ -120,18 +120,19 @@ def test_oversized_noop_response_drops_connection_without_retry(mail, monkeypatc
     if kind == "literal":
         monkeypatch.setattr(guard, "_MAX_RESPONSE_LITERAL_BYTES", 3)
         untagged = b"* 1 FETCH (BODY[] {4}\r\ntest)\r\n"
-        error = "литералы ответа IMAP превышают лимит 3 байт"
+        error_type = guard.ImapLiteralLimitExceeded
     else:
         monkeypatch.setattr(guard, "_MAX_RESPONSE_LINE_BYTES", 128)
         untagged = b"* 1 EXISTS\r\n" * 12
-        error = "строки ответа IMAP превышают лимит 128 байт"
+        error_type = guard.ImapResponseTooLarge
     assert server.list_emails(account="alpha")["errors"] == []
     [sock] = mail["alpha"].sockets
     monkeypatch.setattr(sock, "UNTAGGED", {b"NOOP": untagged})
 
     errors = server.list_emails(account="alpha")["errors"]
 
-    assert len(errors) == 1 and error in errors[0]["error"]
+    [error] = errors
+    assert error["error"].startswith(f"{error_type.__name__}:")
     assert mail["alpha"].sockets == [sock] and sock.closed
     assert server.list_emails(account="alpha")["errors"] == []
     assert len(mail["alpha"].sockets) == 2

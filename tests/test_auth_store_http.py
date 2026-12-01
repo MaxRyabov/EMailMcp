@@ -186,6 +186,28 @@ def test_trace_is_redacted(opener):
     assert "y0_secret-access-token" not in joined
 
 
+def test_trace_masks_complete_malformed_oauth_secret_field(opener):
+    response = {
+        "access_token": {"first": "mock credential", "second": "mock credential suffix"},
+        "wrapper": [{"refresh_token": ["mock credential in nested field"]}],
+    }
+    opener.script[URL] = [reply(200, response)]
+    lines = []
+
+    assert http.post_form(URL, {}, lines.append) == response
+    assert lines[1] == 'HTTP < 200 {"access_token": "***", "wrapper": [{"refresh_token": "***"}]}'
+
+
+def test_trace_only_reports_status_for_non_json_body(opener):
+    opener.script[URL] = [reply(200, b"<html>mock credential</html>")]
+    lines = []
+
+    with pytest.raises(http.NetworkError, match="ответ не JSON"):
+        http.post_form(URL, {}, lines.append)
+
+    assert lines[1] == "HTTP < 200 ответ не JSON-объект"
+
+
 def test_trace_masks_standard_oauth_form_secrets(opener):
     opener.script[URL] = [reply(200, {})]
     fields = {"code": "authorization+/= example", "code_verifier": "pkce+/= example"}
