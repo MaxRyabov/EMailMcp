@@ -14,7 +14,7 @@ Revise a change's existing planning artifacts and keep them coherent. Never edit
 
 **Store selection:** If the user names a store (a store is a standalone OpenSpec repo registered on this machine) or the work lives in one, run `openspec store list --json` to discover registered store ids, then pass `--store "<id>"` on the commands that read or write specs and changes (`new change`, `status`, `instructions`, `list`, `show`, `validate`, `archive`, `doctor`, `context`, `schemas`, `view`). Once selected, treat `--store "<id>"` as sticky for the rest of the workflow. Every unscoped example of those commands below is shorthand: before running it, append the flag. For example, run `openspec status --change "<name>" --json --store "<id>"`, not the unscoped form shown below. Other commands do not take the flag. Hints printed by commands already carry the flag; keep it on follow-ups. Without a store, commands act on the nearest local `openspec/` root.
 
-**Project check:** Before the first write, run `openspec context --json` with the selected store flag if applicable. Confirm the returned root matches the checkout or the selected registered store. When the CLI returns no root, use the structured diagnostic code. Only `no_openspec_root` means the project is uninitialized. For any other failure, stop before writing and report the CLI diagnostic; never fall back to another root.
+**Project check:** Before the first write or any use of an OpenSpec file path, independently resolve the current Git checkout root or the registered store path explicitly selected by the user. Run `openspec context --json` with that store flag when applicable. Canonicalize both paths, resolving symlinks and junctions. Stop on any mismatch, including a CLI root in a parent directory. When the CLI returns no root, only the structured code `no_openspec_root` means uninitialized. For other failures, report the CLI diagnostic and do not fall back to another root.
 
 For an uninitialized project:
 
@@ -55,7 +55,7 @@ Revise existing artifacts. If an artifact is missing, identify it and show the n
    - `isPlanningComplete`: Boolean indicating if all planning artifacts are complete. Older CLI versions expose the same value as `isComplete`.
    - `planningHome`, `changeRoot`, `artifactPaths`, and `actionContext`: path and scope context. Use these instead of assuming repo-local paths.
 
-   The artifact ids and paths come from the active schema - do NOT assume them, and do NOT branch on hardcoded artifact names. Custom schemas must work unchanged.
+   Require the canonical `changeRoot` to equal the selected root's `openspec/changes/<name>` after resolving links. Check both the canonical changes directory and its named child are under the independently verified project or store root. Stop on a mismatch. Read artifact IDs and path patterns from the active schema so custom schemas work without hardcoded names.
 
    The files to edit are `artifactPaths.<id>.existingOutputPaths` - the concrete files that exist on disk, already glob-expanded for glob artifacts (e.g. `specs/**/*.md`), plus any confirmed concrete path allowed under a partly populated glob artifact (step 4). Do NOT write to `resolvedOutputPath`: for a glob artifact it is still the glob pattern, not a real file.
 

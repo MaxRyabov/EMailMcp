@@ -14,7 +14,7 @@ Archive a completed change in the experimental workflow.
 
 **Store selection:** If the user names a store (a store is a standalone OpenSpec repo registered on this machine) or the work lives in one, run `openspec store list --json` to discover registered store ids, then pass `--store "<id>"` on the commands that read or write specs and changes (`new change`, `status`, `instructions`, `list`, `show`, `validate`, `archive`, `doctor`, `context`, `schemas`, `view`). Once selected, treat `--store "<id>"` as sticky for the rest of the workflow. Every unscoped example of those commands below is shorthand: before running it, append the flag. For example, run `openspec status --change "<name>" --json --store "<id>"`, not the unscoped form shown below. Other commands do not take the flag. Hints printed by commands already carry the flag; keep it on follow-ups. Without a store, commands act on the nearest local `openspec/` root.
 
-**Project check:** Before the first write, run `openspec context --json` with the selected store flag if applicable. Confirm the returned root matches the checkout or the selected registered store. When the CLI returns no root, use the structured diagnostic code. Only `no_openspec_root` means the project is uninitialized. For any other failure, stop before writing and report the CLI diagnostic; never fall back to another root.
+**Project check:** Before the first write or any use of an OpenSpec file path, independently resolve the current Git checkout root or the registered store path explicitly selected by the user. Run `openspec context --json` with that store flag when applicable. Canonicalize both paths, resolving symlinks and junctions. Stop on any mismatch, including a CLI root in a parent directory. When the CLI returns no root, only the structured code `no_openspec_root` means uninitialized. For other failures, report the CLI diagnostic and do not fall back to another root.
 
 For an uninitialized project:
 
@@ -48,7 +48,7 @@ In both branches, never create the root as a side effect: do not run `openspec i
    the selected project or store root independently. Require
    `planningHome.changesDir` to match its `openspec/changes/`, and
    `changeRoot` to match the named child after resolving links and junctions.
-   Check archive paths under that same verified changes directory.
+   Check archive paths under that same verified changes directory. Stop before any write if a path or root does not match.
 
    **Load current archive inputs:**
    ```bash
@@ -74,7 +74,7 @@ In both branches, never create the root as a side effect: do not run `openspec i
    or archive summaries unless the user separately asks for it. These are
    prompt-level behavior contracts, not enforceable checks.
 
-   **If any artifacts are neither `done` nor `skipped`** (skipped artifacts satisfy the requirement - the change declares skip_specs):
+   **If any artifacts are neither `done` nor `skipped`** (the artifact graph's own `skipped` status satisfies this check):
    - Display warning listing incomplete artifacts
    - Ask the user to confirm they want to proceed
    - Proceed if user confirms
@@ -111,7 +111,7 @@ In both branches, never create the root as a side effect: do not run `openspec i
    each check, including after confirmation. The CLI's own collision check
    and returned path govern the final move.
 
-   If `<planningHome.changesDir>/archive/<target-name>` already exists, stop before writing any main spec. Report the collision, name any main specs this run already synced, leave `changeRoot` where it is, and suggest renaming the existing archive or this change.
+   If `<planningHome.changesDir>/archive/<target-name>` already exists, stop before syncing. Report the collision and leave the change in place.
 
    Use `artifactPaths.specs.existingOutputPaths` from status JSON as the only
    delta-spec source. If the `specs` entry is missing or
@@ -213,11 +213,11 @@ In both branches, never create the root as a side effect: do not run `openspec i
 **Archived to:** <archive path returned by OpenSpec>
 **Specs:** <"✓ Synced to main specs" only if the step 4 verification passed; otherwise "No delta specs" or "Sync skipped">
 
-<"All artifacts complete. All tasks complete." — or, if archived with warnings, list them instead (e.g. "Archived with 2 incomplete tasks")>
+**Warnings:** <list any confirmed incomplete artifacts or tasks>
 ```
 
 **Guardrails**
-- Announce the selected change; prompt for selection when it is ambiguous
+- Announce the explicitly selected change before archiving.
 - Use artifact graph (openspec status --json) for completion checking
 - Don't block archive on warnings - just inform and confirm
 - Preserve .openspec.yaml when moving to archive (it moves with the directory)

@@ -28,7 +28,7 @@ When the user is ready to implement, they must start the apply workflow explicit
 
 **Store selection:** If the user names a store (a store is a standalone OpenSpec repo registered on this machine) or the work lives in one, run `openspec store list --json` to discover registered store ids, then pass `--store "<id>"` on the commands that read or write specs and changes (`new change`, `status`, `instructions`, `list`, `show`, `validate`, `archive`, `doctor`, `context`, `schemas`, `view`). Once selected, treat `--store "<id>"` as sticky for the rest of the workflow. Every unscoped example of those commands below is shorthand: before running it, append the flag. For example, run `openspec status --change "<name>" --json --store "<id>"`, not the unscoped form shown below. Other commands do not take the flag. Hints printed by commands already carry the flag; keep it on follow-ups. Without a store, commands act on the nearest local `openspec/` root.
 
-**Project check:** Before the first write, run `openspec context --json` with the selected store flag if applicable. Confirm the returned root matches the checkout or the selected registered store. When the CLI returns no root, use the structured diagnostic code. Only `no_openspec_root` means the project is uninitialized. For any other failure, stop before writing and report the CLI diagnostic; never fall back to another root.
+**Project check:** Before the first write or any use of an OpenSpec file path, independently resolve the current Git checkout root or the registered store path explicitly selected by the user. Run `openspec context --json` with that store flag when applicable. Canonicalize both paths, resolving symlinks and junctions. Stop on any mismatch, including a CLI root in a parent directory. When the CLI returns no root, only the structured code `no_openspec_root` means uninitialized. For other failures, report the CLI diagnostic and do not fall back to another root.
 
 For an uninitialized project:
 
@@ -105,7 +105,7 @@ In both branches, never create the root as a side effect: do not run `openspec i
    a. **For each artifact that is `ready` (dependencies satisfied)**:
       - Get instructions:
         ```bash
-        openspec instructions <artifact-id> --change "<name>" --json
+        openspec instructions "<artifact-id>" --change "<name>" --json
         ```
       - The instructions JSON includes:
         - `context`: Project background (constraints for you - do NOT include in output)
@@ -120,7 +120,7 @@ In both branches, never create the root as a side effect: do not run `openspec i
         - Identify the target project from the request and project context; the planning home may be separate from the code. If the target is unclear, ask. For greenfield or non-code changes, inspect the available structure and relevant documents. If source is unavailable, state the limitation and ask when it materially affects the plan.
         - Ground scope, approach, and tasks in what you find. Distinguish observed behavior from assumptions and proposed additions; surface conflicts with existing specs instead of silently deciding which is correct.
         - Do this discovery now, rather than leaving generic "explore the codebase" or "make a plan" tasks for implementation. Keep any necessary follow-up investigation specific to an unresolved question.
-      - Choose a concrete path matching the schema's output path or glob. Before reading dependencies or writing any artifact, verify the CLI paths against the selected `changeRoot` as described in `AGENTS.md`. This applies to both literal outputs and glob matches.
+      - Choose a concrete path matching the schema's output path or glob. Require the canonical `changeRoot` to be the named child of the independently verified planning root's changes directory. Resolve links and check that all dependency and output paths stay inside that change. For output files that do not yet exist, verify their nearest existing parent. Stop on a mismatch.
       - If the `instruction` field delegates creation to a specific skill or command, invoke it only if it can write the artifact to that output path; otherwise stop and tell the user. Then verify the artifact file exists at that output path
       - Otherwise create the artifact file using `template` as the structure and write it to that output path
       - Apply `context` and `rules` as constraints - but do NOT copy them into the file
@@ -166,7 +166,7 @@ After completing all artifacts, summarize:
 
 **Guardrails**
 - The request that invoked this workflow authorizes planning only. Any implementation or apply instruction in that request does not carry forward. Do NOT implement the change, start the apply workflow, or edit project code during this workflow. After presenting the artifacts, stop and wait for a new user request to start the apply workflow
-- Create every artifact the apply phase transitively depends on, not just the ids listed in `apply.requires`
+- Follow the transitive dependencies of the artifact IDs listed in `applyRequires`.
 - Always read dependency artifacts before creating a new one - re-read from disk, not from conversation memory (files may have changed since you last saw them)
 - Ask about ambiguities that would materially change scope, externally observable behavior, compatibility, or acceptance criteria; for minor details, make reasonable assumptions and record them
 - If a change with that name already exists, ask if user wants to continue it or create a new one

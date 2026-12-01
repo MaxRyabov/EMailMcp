@@ -14,7 +14,7 @@ Implement tasks from an OpenSpec change.
 
 **Store selection:** If the user names a store (a store is a standalone OpenSpec repo registered on this machine) or the work lives in one, run `openspec store list --json` to discover registered store ids, then pass `--store "<id>"` on the commands that read or write specs and changes (`new change`, `status`, `instructions`, `list`, `show`, `validate`, `archive`, `doctor`, `context`, `schemas`, `view`). Once selected, treat `--store "<id>"` as sticky for the rest of the workflow. Every unscoped example of those commands below is shorthand: before running it, append the flag. For example, run `openspec status --change "<name>" --json --store "<id>"`, not the unscoped form shown below. Other commands do not take the flag. Hints printed by commands already carry the flag; keep it on follow-ups. Without a store, commands act on the nearest local `openspec/` root.
 
-**Project check:** Before the first write, run `openspec context --json` with the selected store flag if applicable. Confirm the returned root matches the checkout or the selected registered store. When the CLI returns no root, use the structured diagnostic code. Only `no_openspec_root` means the project is uninitialized. For any other failure, stop before writing and report the CLI diagnostic; never fall back to another root.
+**Project check:** Before the first write or any use of an OpenSpec file path, independently resolve the current Git checkout root or the registered store path explicitly selected by the user. Run `openspec context --json` with that store flag when applicable. Canonicalize both paths, resolving symlinks and junctions. Stop on any mismatch, including a CLI root in a parent directory. When the CLI returns no root, only the structured code `no_openspec_root` means uninitialized. For other failures, report the CLI diagnostic and do not fall back to another root.
 
 For an uninitialized project:
 
@@ -85,7 +85,7 @@ In both branches, never create the root as a side effect: do not run `openspec i
 
 4. **Read context files**
 
-   Canonicalize `changeRoot` and every path in `contextFiles` by resolving symlinks and junctions. Compare path components to confirm each file is under `changeRoot`. Schemas using implementation files as context may also read inside the canonical, explicitly selected implementation roots. Stop on paths outside those roots or files unexpected by the schema. Task checkboxes may only be edited inside `changeRoot`.
+   Resolve symlinks and junctions before comparing path components. From `contextFiles`, read only schema-expected files inside the verified `changeRoot`. If the schema needs implementation context, read only the listed files that are also inside both an explicitly selected implementation root and an `actionContext.allowedEditRoots` entry. Exclude credentials, environment files, and unrelated personal data even when they are inside those roots. Stop on unexpected paths. Task checkboxes may only be edited inside `changeRoot`.
    The files depend on the schema being used:
    - **spec-driven**: proposal, specs, design, tasks
    - Other schemas: follow the contextFiles from CLI output
