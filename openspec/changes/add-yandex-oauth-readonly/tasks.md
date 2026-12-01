@@ -186,4 +186,4 @@
   - что делать при `reauth-required`.
 
   В README — раздел о способах входа, вложениях и остаточных рисках (искажённые выводы, «белый на белом», непроверенные `APPEND` и `COPY`).
-- [ ] 6.7 Финальная проверка: `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .` зелёные на 3.12 и 3.14; `openspec validate add-yandex-oauth-readonly --strict` без ошибок.
+- [x] 6.7 Финальная проверка: `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .` зелёные на 3.12 и 3.14; `openspec validate add-yandex-oauth-readonly --strict` без ошибок.
