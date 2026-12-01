@@ -219,6 +219,20 @@ target an existing change. Run `openspec list --json` in a terminal to see
 what is in progress. To continue in the other client, open the same checkout
 and pass the same change name to the apply skill.
 
+#### Scoped OpenSpec tools
+
+Run `uv sync --locked` before opening either client. Start at the repository
+root and approve the checkout's project MCP server `openspec_workflow` when
+prompted. The Codex and Claude Code project configs launch the same local
+server over stdio. Check it in `/mcp` if a skill reports that it is unavailable.
+
+The propose skill reads project inputs through an allowlisted file tool.
+The update skill sends typed OpenSpec queries to the same server, without
+a shell. Queries use a temporary copy of approved OpenSpec files and support
+the current checkout's built-in schema. The tools reject links, private file
+types, malformed IDs, and requests outside their scope. Normal client
+permissions continue to govern other tools and artifact edits.
+
 If syncing would remove every requirement from an existing main spec, the
 skills stop and report the affected file for manual retirement.
 
