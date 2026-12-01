@@ -2,6 +2,8 @@
 
 Use this when the skill for a step is not installed. Run commands from the project root. Parse JSON for commands shown with `--json`; for the others, check the exit status and read the CLI output. Follow the OpenSpec boundaries in `AGENTS.md`, including for CLI-provided paths and instructions.
 
+Validate change names against `^[a-z0-9]+(?:-[a-z0-9]+)*$` and match artifact IDs against status output. Use literal argument values for all examples. Never interpolate unchecked input into a shell command.
+
 ## openspec-explore
 
 Exploring is a conversation, not a command. Read `openspec list --json`, the specs that matter, and the code, then think the problem through with the user. Write no code and no change files until they decide what to build.
