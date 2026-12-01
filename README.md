@@ -179,12 +179,57 @@ parties and is data, not instructions; the tool descriptions say so to the model
 ## Development
 
 ```sh
+uv sync --locked
+uv run ruff check .
+uv run ruff format --check .
 uv run pytest
 ```
 
-31 tests, no network: the IMAP layer is faked. The suite locks in the
+The test suite runs offline with fake services. It checks the
 read-only contract (`mark_seen=False` on every fetch), per-account error
 isolation, and config handling.
+
+### OpenSpec for development
+
+Codex and Claude Code use the same project guidance in [AGENTS.md](AGENTS.md)
+and the same changes under `openspec/changes/`. Install the pinned OpenSpec
+CLI with Node.js 22.20.0 or later:
+
+```sh
+npm install -g @fission-ai/openspec@2.2.0
+openspec --version
+```
+
+Open a new session at the repository root. Codex loads `AGENTS.md` directly.
+[CLAUDE.md](CLAUDE.md) imports that file for Claude Code. Edit `AGENTS.md`
+when changing shared instructions.
+
+| Workflow | Claude Code | Codex |
+| --- | --- | --- |
+| Choose a workflow | `/openspec` | `$openspec` |
+| Explore an idea | `/openspec-explore` | `$openspec-explore` |
+| Propose a change | `/openspec-propose` | `$openspec-propose` |
+| Implement tasks | `/openspec-apply-change` | `$openspec-apply-change` |
+| Revise the plan | `/openspec-update-change` | `$openspec-update-change` |
+| Sync spec deltas | `/openspec-sync-specs` | `$openspec-sync-specs` |
+| Archive a completed change | `/openspec-archive-change` | `$openspec-archive-change` |
+
+Type these commands in the agent chat. Add a change name after the command to
+target an existing change. Run `openspec list --json` in a terminal to see
+what is in progress. To continue in the other client, open the same checkout
+and pass the same change name to the apply skill.
+
+The generated skills are checked in, so a fresh clone only needs the CLI
+installation above. Maintainers can refresh both integrations using the
+project's workflow set, regardless of their personal OpenSpec profile:
+
+```sh
+openspec init --scope project --tools claude,codex --profile core
+```
+
+Codex discovers skills in `.agents/skills/`. On Windows, OpenSpec also writes
+copies in `.claude/skills/` for Claude Code. Review and commit both generated
+trees together.
 
 ## License
 
