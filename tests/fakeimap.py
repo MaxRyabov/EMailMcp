@@ -9,7 +9,8 @@ class _FakeFile:
 
     def readline(self, limit=-1):
         i = self.sock.inbox.find(b"\n")
-        return self.sock.take(len(self.sock.inbox) if i < 0 else i + 1)
+        end = len(self.sock.inbox) if i < 0 else i + 1
+        return self.sock.take(end if limit < 0 else min(end, limit))
 
     def read(self, n=-1):
         return self.sock.take(len(self.sock.inbox) if n < 0 else n)

@@ -20,7 +20,7 @@ from imap_tools.errors import UnexpectedCommandStatusError
 from . import htmltext, ids
 from .accounts import Account
 from .auth import CredentialUnavailable, credential_for
-from .guard import ReadOnlyMailBox
+from .guard import ImapLiteralLimitExceeded, ReadOnlyMailBox
 from .pool import MailError
 from .redact import redact
 
@@ -192,7 +192,12 @@ def rows(
             break
         budget -= size
         chosen.append(uid)
-    full = _fetch(box, chosen, headers_only=False)
+    try:
+        with box.client.limit_response_literals(SNIPPET_BUDGET):
+            full = _fetch(box, chosen, headers_only=False)
+    except ImapLiteralLimitExceeded:
+        # A mismatched RFC822.SIZE must not discard the completed header pass.
+        full = {}
     out = []
     for uid in uids:
         if uid not in heads:

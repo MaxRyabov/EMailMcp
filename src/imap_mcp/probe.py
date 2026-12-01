@@ -20,7 +20,11 @@ from .redact import MASK, redact, register
 PREFIX = "imap-mcp-probe-"
 REFUSALS = {"NO", "BAD"}
 SOCKET_TIMEOUT = 30  # seconds per operation, as in the read-only client
-_LIST_ITEM = re.compile(rb'\([^)]*\) (?:NIL|"(?:[^"\\]|\\.)*") (.+)', re.IGNORECASE)
+_LIST_ITEM = re.compile(
+    rb'\([^)]*\) (?:NIL|"(?:[^"\\]|\\["\\])*") (?:"((?:[^"\\]|\\["\\])*)"|([^ "\r\n]+))',
+    re.IGNORECASE,
+)
+_LIST_QUOTED_ESCAPE = re.compile(rb'\\(["\\])')
 _UID = re.compile(rb"[1-9][0-9]{0,9}")
 
 
@@ -116,8 +120,9 @@ def _list_probe_folders(client: UnguardedProbeClient, pattern: str) -> list[str]
         if isinstance(row, tuple):
             name = row[1]  # mailbox name sent as a literal
         elif match := _LIST_ITEM.fullmatch(row):
-            name = match[1].removeprefix(b'"').removesuffix(b'"')
+            name = _LIST_QUOTED_ESCAPE.sub(rb"\1", match[1]) if match[1] is not None else match[2]
         else:
+            # An unreadable row prevents reliable collision and rollback checks.
             raise ProbeError("Не удалось разобрать ответ LIST.")
         if name.startswith(PREFIX.encode("ascii")):
             names.append(name.decode("ascii", "backslashreplace"))

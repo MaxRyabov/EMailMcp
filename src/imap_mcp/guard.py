@@ -15,8 +15,8 @@ from __future__ import annotations
 import imaplib
 import re
 import ssl
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 
 from imap_tools import MailBox
 
@@ -24,6 +24,7 @@ from ._imap_trace import TracedIMAP4_SSL, default_imap_tls_context
 
 _SOCKET_TIMEOUT = 30
 _MAX_RESPONSE_LITERAL_BYTES = 40 * 1024 * 1024
+_MAX_RESPONSE_LINE_BYTES = 8 * 1024 * 1024
 
 # Commands allowed regardless of the selected folder.
 _SESSION_COMMANDS = frozenset(
@@ -70,6 +71,10 @@ class ReadOnlyViolation(Exception):
 
 
 class ImapResponseTooLarge(Exception):
+    """The server exceeded a response size limit; the connection is unusable."""
+
+
+class ImapLiteralLimitExceeded(ImapResponseTooLarge):
     """The cumulative literal length declared by the server exceeded the limit."""
 
 
@@ -98,18 +103,45 @@ class ReadOnlyIMAP4_SSL(TracedIMAP4_SSL):  # noqa: N801 -- mirrors imaplib.IMAP4
         if ssl_context.minimum_version < ssl.TLSVersion.TLSv1_2:
             raise ValueError("IMAP requires a minimum protocol version of TLS 1.2")
         self._response_literal_bytes = 0
+        self._response_line_bytes = 0
+        self._literal_limit = _MAX_RESPONSE_LITERAL_BYTES
         super().__init__(host, port, ssl_context=ssl_context, timeout=timeout, tracer=tracer)
+
+    @contextmanager
+    def limit_response_literals(self, limit: int) -> Iterator[None]:
+        """Apply a smaller literal budget to commands in this scope."""
+        previous = self._literal_limit
+        self._literal_limit = min(limit, previous)
+        try:
+            yield
+        finally:
+            self._literal_limit = previous
 
     def read(self, size: int) -> bytes:
         # imaplib calls read(size) after parsing a literal's declared size,
         # before consuming its contents. RFC822.SIZE is checked separately.
-        if size > _MAX_RESPONSE_LITERAL_BYTES - self._response_literal_bytes:
+        if size > self._literal_limit - self._response_literal_bytes:
             self._fail()
-            raise ImapResponseTooLarge(
-                f"литералы ответа IMAP превышают лимит {_MAX_RESPONSE_LITERAL_BYTES} байт"
+            raise ImapLiteralLimitExceeded(
+                f"литералы ответа IMAP превышают лимит {self._literal_limit} байт"
             )
         self._response_literal_bytes += size
         return super().read(size)
+
+    def readline(self) -> bytes:
+        try:
+            # imaplib already limits the size of an individual line.
+            line = super().readline()
+        except imaplib.IMAP4.error:
+            self._fail()
+            raise ImapResponseTooLarge("строка ответа IMAP превышает допустимую длину") from None
+        self._response_line_bytes += len(line)
+        if self._response_line_bytes > _MAX_RESPONSE_LINE_BYTES:
+            self._fail()
+            raise ImapResponseTooLarge(
+                f"строки ответа IMAP превышают лимит {_MAX_RESPONSE_LINE_BYTES} байт"
+            )
+        return line
 
     def _command(self, name, *args):
         try:
@@ -127,6 +159,7 @@ class ReadOnlyIMAP4_SSL(TracedIMAP4_SSL):  # noqa: N801 -- mirrors imaplib.IMAP4
                 self._fail()
                 raise
         self._response_literal_bytes = 0
+        self._response_line_bytes = 0
         return super()._command(name, *args)
 
     def _check(self, name, args) -> None:

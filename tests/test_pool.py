@@ -115,15 +115,23 @@ def test_dropped_connection_is_replaced_before_use(mail):
     assert len(mail["alpha"].sockets) == 2
 
 
-def test_oversized_noop_response_drops_connection_without_retry(mail, monkeypatch):
+@pytest.mark.parametrize("kind", ["literal", "lines"])
+def test_oversized_noop_response_drops_connection_without_retry(mail, monkeypatch, kind):
+    if kind == "literal":
+        monkeypatch.setattr(guard, "_MAX_RESPONSE_LITERAL_BYTES", 3)
+        untagged = b"* 1 FETCH (BODY[] {4}\r\ntest)\r\n"
+        error = "литералы ответа IMAP превышают лимит 3 байт"
+    else:
+        monkeypatch.setattr(guard, "_MAX_RESPONSE_LINE_BYTES", 128)
+        untagged = b"* 1 EXISTS\r\n" * 12
+        error = "строки ответа IMAP превышают лимит 128 байт"
     assert server.list_emails(account="alpha")["errors"] == []
     [sock] = mail["alpha"].sockets
-    monkeypatch.setattr(guard, "_MAX_RESPONSE_LITERAL_BYTES", 3)
-    monkeypatch.setattr(sock, "UNTAGGED", {b"NOOP": b"* 1 FETCH (BODY[] {4}\r\ntest)\r\n"})
+    monkeypatch.setattr(sock, "UNTAGGED", {b"NOOP": untagged})
 
     errors = server.list_emails(account="alpha")["errors"]
 
-    assert len(errors) == 1 and "литералы ответа IMAP превышают лимит 3 байт" in errors[0]["error"]
+    assert len(errors) == 1 and error in errors[0]["error"]
     assert mail["alpha"].sockets == [sock] and sock.closed
     assert server.list_emails(account="alpha")["errors"] == []
     assert len(mail["alpha"].sockets) == 2
@@ -135,7 +143,7 @@ def test_live_status_reports_oversized_greeting(mail, monkeypatch):
     account = accounts.get_account("alpha")
 
     assert status.account_status(account, live=True)["status"].startswith(
-        "unreachable: ImapResponseTooLarge"
+        "unreachable: ImapLiteralLimitExceeded"
     )
     assert mail["alpha"].sockets[0].closed
 

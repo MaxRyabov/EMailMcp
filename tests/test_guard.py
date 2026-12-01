@@ -4,6 +4,7 @@ Every call goes straight to the IMAP client, bypassing tool argument validation:
 the guard is the second barrier and must hold on its own.
 """
 
+import imaplib
 import ssl
 
 import pytest
@@ -26,13 +27,13 @@ def test_direct_guard_client_has_a_socket_timeout(sockets):
 
 
 def test_imap_rejects_cumulative_literal_length_before_reading(client, sock, monkeypatch):
-    monkeypatch.setattr(guard, "_MAX_RESPONSE_LITERAL_BYTES", 3)
     read = guard.TracedIMAP4_SSL.read
-    reads = []
+    read_data = bytearray()
 
     def tracked_read(self, size):
-        reads.append(size)
-        return read(self, size)
+        data = read(self, size)
+        read_data.extend(data)
+        return data
 
     monkeypatch.setattr(guard.TracedIMAP4_SSL, "read", tracked_read)
     monkeypatch.setitem(
@@ -40,19 +41,22 @@ def test_imap_rejects_cumulative_literal_length_before_reading(client, sock, mon
         b"UID FETCH",
         b"* 1 FETCH (BODY[HEADER] {2}\r\nab)\r\n* 2 FETCH (BODY[HEADER] {2}\r\ncd)\r\n",
     )
-    with pytest.raises(guard.ImapResponseTooLarge, match="3 байт"):
+    with (
+        client.limit_response_literals(3),
+        pytest.raises(guard.ImapResponseTooLarge, match="3 байт"),
+    ):
         client.uid("FETCH", "1:2", "(BODY.PEEK[HEADER])")
-    assert reads == [2]
+    assert read_data == b"ab"
     assert sock.closed and client.broken
 
 
 def test_imap_literal_budget_resets_for_each_command(client, sock, monkeypatch):
-    monkeypatch.setattr(guard, "_MAX_RESPONSE_LITERAL_BYTES", 2)
     monkeypatch.setitem(sock.UNTAGGED, b"UID FETCH", b"* 1 FETCH (BODY[HEADER] {2}\r\nab)\r\n")
-    for _ in range(2):
-        status, response = client.uid("FETCH", "1", "(BODY.PEEK[HEADER])")
-        assert status == "OK"
-        assert response[0][1] == b"ab"
+    with client.limit_response_literals(2):
+        for _ in range(2):
+            status, response = client.uid("FETCH", "1", "(BODY.PEEK[HEADER])")
+            assert status == "OK"
+            assert response[0][1] == b"ab"
     assert not client.broken
 
 
@@ -62,6 +66,28 @@ def test_imap_rejects_oversized_greeting_and_closes_socket(sockets, monkeypatch)
     with pytest.raises(guard.ImapResponseTooLarge, match="3 байт"):
         guard.ReadOnlyIMAP4_SSL("imap.example.com")
     assert sockets[-1].closed
+
+
+def test_imap_rejects_cumulative_line_size_and_closes_socket(client, sock, monkeypatch):
+    monkeypatch.setattr(guard, "_MAX_RESPONSE_LINE_BYTES", 64)
+    line = b"* 1 EXISTS\r\n"
+    monkeypatch.setitem(sock.UNTAGGED, b"NOOP", line * 2)
+    for _ in range(2):
+        assert client.noop()[0] == "OK"
+    monkeypatch.setitem(sock.UNTAGGED, b"NOOP", line * 8)
+
+    with pytest.raises(guard.ImapResponseTooLarge, match="строки ответа IMAP"):
+        client.noop()
+    assert sock.closed and client.broken
+
+
+def test_imap_rejects_oversized_line_and_closes_socket(client, sock, monkeypatch):
+    monkeypatch.setattr(imaplib, "_MAXLINE", 1024)
+    monkeypatch.setitem(sock.UNTAGGED, b"NOOP", b"* OK " + b"x" * 1024 + b"\r\n")
+
+    with pytest.raises(guard.ImapResponseTooLarge, match="строка ответа IMAP"):
+        client.noop()
+    assert sock.closed and client.broken
 
 
 @pytest.mark.parametrize(

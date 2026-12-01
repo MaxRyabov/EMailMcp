@@ -211,8 +211,10 @@ def request_device_code(
         raise _fatal(profile, e) from None
     except http.NetworkError as e:
         raise AuthFailed(str(e)) from None
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):
         raise AuthFailed("провайдер вернул неполный ответ на запрос кода устройства") from None
+    if dc.interval <= 0 or not 0 < dc.expires_in <= profile.device_code_max_seconds:
+        raise AuthFailed("провайдер вернул неверный интервал опроса или срок действия кода")
     register(dc.device_code)
     return dc
 
@@ -240,7 +242,9 @@ def poll_token(
     interval = max(dc.interval, 1)
     deadline = clock() + dc.expires_in
     while True:
-        sleep(interval)
+        remaining = deadline - clock()
+        if remaining > 0:
+            sleep(min(interval, remaining))
         if clock() >= deadline:
             raise AuthFailed("код истёк, запустите `imap-mcp auth` заново")
         try:

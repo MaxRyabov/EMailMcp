@@ -14,6 +14,11 @@ _AUTH_REPLY_CODES = frozenset(
 )
 
 
+def auth_reply_code(text: str) -> str:
+    code, closing, _ = text.removeprefix("[").partition("]")
+    return f"[{code}]" if text.startswith("[") and closing and code in _AUTH_REPLY_CODES else ""
+
+
 def default_imap_tls_context() -> ssl.SSLContext:
     context = ssl.create_default_context()
     context.minimum_version = max(context.minimum_version, ssl.TLSVersion.TLSv1_2)
@@ -79,11 +84,8 @@ class TracedIMAP4_SSL(imaplib.IMAP4_SSL):  # noqa: N801 -- mirrors imaplib.IMAP4
                     text = f"+ {MASK}" if text[1:].strip() else "+"
                 elif len(parts) >= 2 and parts[1] in {"OK", "NO", "BAD", "BYE", "CAPABILITY"}:
                     if len(parts) == 3:
-                        code, closing, _ = parts[2].removeprefix("[").partition("]")
-                        tail = MASK
-                        if parts[2].startswith("[") and closing and code in _AUTH_REPLY_CODES:
-                            tail = f"[{code}] {MASK}"
-                        parts[2] = tail
+                        code = auth_reply_code(parts[2])
+                        parts[2] = f"{code} {MASK}" if code else MASK
                     text = " ".join(parts)
                 else:
                     text = MASK

@@ -5,12 +5,15 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import hmac
+import imaplib
 import secrets as _random
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, Protocol
 
 from imap_tools import BaseMailBox
+from imap_tools.errors import MailboxLoginError
 
+from .._imap_trace import auth_reply_code
 from ..redact import register
 
 if TYPE_CHECKING:
@@ -93,7 +96,16 @@ class PasswordCredential:
                 f"no password for {self.account.key} (env {self.account.password_env} unset)",
             )
         # initial_folder=None: imap-tools would otherwise send SELECT right after login.
-        box.login(self.account.email, pw, initial_folder=None)
+        try:
+            box.login(self.account.email, pw, initial_folder=None)
+        except MailboxLoginError as e:
+            # The server may echo the password. Keep the error type and only safe reply fields.
+            status, data = e.command_result
+            code = auth_reply_code(data[0].decode("utf-8", "replace")) if data and data[0] else ""
+            raise MailboxLoginError((status, [code.encode()] if code else []), e.expected) from None
+        except imaplib.IMAP4.error as e:
+            # Keep the subtype so the pool still distinguishes an abort from a BAD reply.
+            raise type(e)("Не удалось выполнить IMAP LOGIN.") from None
 
     def fingerprint(self) -> str:
         return fingerprint(self.account, self._password())

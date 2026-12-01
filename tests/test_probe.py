@@ -41,6 +41,9 @@ class ProbeServer:
             def _reply(self, cmd: bytes) -> None:
                 tag, verb = command_verb(cmd)
                 state.commands.append((verb, cmd))
+                if verb == b"LOGIN" and verb in state.replies:
+                    self.inbox += tag + b" " + state.replies[verb] + b"\r\n"
+                    return
                 if verb in {b"CREATE", b"DELETE", b"SELECT", b"UID STORE", b"UID SEARCH", b"LIST"}:
                     suffix = state.replies.get(verb, b"OK done")
                     name = cmd.split()[-1]
@@ -70,7 +73,10 @@ class ProbeServer:
                                             folder,
                                         )
                                     else:
-                                        self.inbox += b'* LIST () "/" "' + folder + b'"\r\n'
+                                        quoted = folder.replace(b"\\", b"\\\\").replace(
+                                            b'"', b'\\"'
+                                        )
+                                        self.inbox += b'* LIST () "/" "' + quoted + b'"\r\n'
                     if state.interrupt_after == verb:
                         state.interrupt_after = None
                         raise KeyboardInterrupt
@@ -207,6 +213,17 @@ def test_trace_emits_list_literal_with_one_prefix(probe_server, capsys):
     assert f"IMAP < '{old.decode()}'" in capsys.readouterr().err.splitlines()
 
 
+def test_list_decodes_a_quoted_leftover_name(probe_server, capsys):
+    old = b'imap-mcp-probe-folder\\with "quote"'
+    probe_server.folders.add(old)
+    probe_server.replies.update({b"CREATE": b"NO rejected", b"SELECT": b"NO rejected"})
+
+    assert verify("--yes") == 0
+    assert f"Найдена пробная папка {old.decode()!r}." in capsys.readouterr().out
+    assert probe_server.folders == {b"INBOX", old}
+    assert b"DELETE" not in probe_server.verbs
+
+
 def test_trace_escapes_control_characters_in_server_lines(probe_server, capsys):
     text = "ответ\x1b\x07\u202e"
     probe_server.replies.update({b"CREATE": f"NO {text}".encode(), b"SELECT": b"NO rejected"})
@@ -245,6 +262,20 @@ def test_select_requires_tagged_no_to_substitute_for_store(probe_server, respons
     probe_server.replies.update({b"CREATE": b"NO rejected", b"SELECT": response})
     assert verify("--yes") == 2
     assert b"UID STORE" not in probe_server.verbs
+
+
+@pytest.mark.parametrize("create, expected", [(b"NO rejected", 2), (b"OK done", 1)])
+def test_select_timeout_preserves_create_result_and_cleans_up(
+    probe_server, capsys, create, expected
+):
+    probe_server.replies[b"CREATE"] = create
+    probe_server.fail_after = b"SELECT"
+
+    assert verify("--yes") == expected
+    assert b"UID STORE" not in probe_server.verbs
+    assert (b"DELETE" in probe_server.verbs) == (expected == 1)
+    assert probe_server.folders == {b"INBOX"}
+    assert "probe response lost" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("interrupt_after, expected", [(b"CREATE", 2), (b"SELECT", 1)])
@@ -340,6 +371,18 @@ def test_yes_bypasses_confirmation_and_trace_redacts_quoted_password(
     assert "LOGIN ***" in err and "IMAP < " in err
     assert "CREATE" in out and "NO '*** ***'" in out
     assert PASSWORD not in out + err and escaped not in out + err
+
+
+def test_short_password_is_masked_in_login_failure(probe_server, monkeypatch, capsys):
+    password = 'a"b'
+    escaped = r"a\"b"
+    monkeypatch.setenv("ALPHA_PW", password)
+    probe_server.replies[b"LOGIN"] = f"NO [AUTHENTICATIONFAILED] {escaped} {password}".encode()
+
+    assert verify("--yes", "--trace") == 2
+    out, err = capsys.readouterr()
+    assert password not in out + err and escaped not in out + err
+    assert "[AUTHENTICATIONFAILED]" in out and "[AUTHENTICATIONFAILED]" in err
 
 
 def test_trace_redacts_oauth_wire_payload_and_echoed_secrets(probe_server, config, capsys):

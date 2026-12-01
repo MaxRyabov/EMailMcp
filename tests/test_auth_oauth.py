@@ -219,6 +219,30 @@ def test_slow_down_adds_five_seconds(account, opener, sockets):
     assert clock.sleeps == [5, 10, 10]
 
 
+def test_slow_down_stops_waiting_at_device_code_expiry(account, opener):
+    opener.script[YANDEX.device_code_url] = [reply(200, dict(DEVICE_CODE_RESPONSE, expires_in=7))]
+    opener.script[YANDEX.token_url] = [reply(400, {"error": "slow_down"})]
+    clock = Clock()
+    dc = oauth.request_device_code(YANDEX, account)
+
+    with pytest.raises(oauth.AuthFailed, match="код истёк"):
+        oauth.poll_token(YANDEX, account, None, dc, sleep=clock.sleep, clock=clock)
+
+    assert clock.sleeps == [5, 2]
+    assert len(opener.fields(YANDEX.token_url)) == 1
+
+
+@pytest.mark.parametrize(
+    ("field", "value"), [("interval", 0), ("interval", -1), ("expires_in", 0), ("expires_in", 601)]
+)
+def test_invalid_device_code_timing_is_rejected(account, opener, field, value):
+    response = {**DEVICE_CODE_RESPONSE, field: value}
+    opener.script[YANDEX.device_code_url] = [reply(200, response)]
+
+    with pytest.raises(oauth.AuthFailed, match="неверный интервал опроса или срок действия кода"):
+        oauth.request_device_code(YANDEX, account)
+
+
 @pytest.mark.parametrize(
     "code, text",
     [
@@ -375,7 +399,7 @@ def test_oversized_greeting_aborts_oauth_without_saving(account, opener, sockets
     monkeypatch.setattr(guard, "_MAX_RESPONSE_LITERAL_BYTES", 1)
     monkeypatch.setattr(FakeSocket, "GREETING", b"* OK {2}\r\nab\r\n")
 
-    with pytest.raises(oauth.AuthFailed, match="ImapResponseTooLarge"):
+    with pytest.raises(oauth.AuthFailed, match=guard.ImapLiteralLimitExceeded.__name__):
         authorize(account, opener, reply(200, TOKEN_RESPONSE))
 
     assert sockets[-1].closed

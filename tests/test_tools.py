@@ -9,7 +9,7 @@ from fakemail import FakeMailSocket, make_message
 from mcp.client import Client
 from mcp.server.mcpserver.exceptions import ToolError
 
-from imap_mcp import accounts, guard, ids, search, server
+from imap_mcp import accounts, guard, ids, imap, search, server
 
 SEEN = ("\\Seen",)
 
@@ -39,6 +39,40 @@ def test_list_answer_shape_passes_output_schema_with_one_account_down(mail):
     assert [r["subject"] for r in out["rows"]] == ["beta"]
     assert out["errors"] == [{"account": "alpha", "error": "unreachable: timeout"}]
     assert out["limit_capped"] is False and out["truncated"] is False
+
+
+@pytest.mark.parametrize("reply", [b"NO [AUTHENTICATIONFAILED]", b"BAD invalid login", b"BYE"])
+def test_tools_hide_password_echo_on_failed_login(mail, monkeypatch, reply):
+    password = 'a"b'
+    escaped = r"a\"b"
+    monkeypatch.setenv("ALPHA_PW", password)
+    original_reply = FakeMailSocket._reply
+
+    def reject_login(socket, cmd):
+        tag, verb = command_verb(cmd)
+        if verb == b"LOGIN":
+            socket.commands.append(cmd)
+            if reply == b"BYE":
+                tag = b"*"
+            socket.inbox += b" ".join((tag, reply, escaped.encode(), password.encode())) + b"\r\n"
+        else:
+            original_reply(socket, cmd)
+
+    monkeypatch.setattr(FakeMailSocket, "_reply", reject_login)
+    if reply == b"BYE":
+        result = call("get_email", {"id": ids.make("alpha", "INBOX", 1, 1)})
+        assert result.is_error
+        error = " ".join(block.text for block in result.content)
+        assert "IMAP LOGIN" in error
+    else:
+        result = call("list_emails", {"account": "alpha"})
+        [entry] = result.structured_content["errors"]
+        error = entry["error"]
+    assert password not in error and escaped not in error
+    if reply.startswith(b"NO"):
+        assert "[AUTHENTICATIONFAILED]" in error
+    assert mail["alpha"].logins() == (2 if reply == b"BYE" else 1)
+    assert all(socket.closed for socket in mail["alpha"].sockets)
 
 
 def test_answer_is_cut_to_the_budget_from_the_oldest(mail):
@@ -212,6 +246,25 @@ def test_second_pass_budget(mail):
     assert len(fetched) == 30  # 30 x 100 KB fits in 3 MB, the 31st does not
     assert sorted(fetched) == list(range(11, 41))  # the newest 30
     assert sum(r["snippet"] is not None for r in out["rows"]) == 30
+
+
+def test_second_pass_rejects_underreported_literals_and_preserves_headers(mail, monkeypatch):
+    monkeypatch.setattr(imap, "SNIPPET_BUDGET", 512)
+    alpha = mail["alpha"]
+    alpha.add(make_message(subject="first", text="x" * 200), size=1)
+    alpha.add(make_message(subject="second", text="x" * 200), size=1)
+
+    out = server.list_emails(account="alpha")
+
+    assert out["errors"] == []
+    assert {(r["subject"], r["size"], r["snippet"]) for r in out["rows"]} == {
+        ("first", 1, None),
+        ("second", 1, None),
+    }
+    [original] = alpha.sockets
+    assert original.closed
+    assert server.list_folders(account="alpha")["errors"] == []
+    assert len(alpha.sockets) == 2
 
 
 def test_limit_is_capped(mail):

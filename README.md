@@ -9,8 +9,8 @@ all my accounts?" or "find the invoice from Hetzner" and get answers that span
 providers, not one inbox at a time.
 
 **Read-only MCP server.** The IMAP command guard opens folders with `EXAMINE`
-and permits only fetches that preserve message flags. The six MCP tools list,
-search, and read mail and extract text from supported attachments.
+and permits only fetches that preserve message flags. Use the MCP tools to
+list, search, or read mail and to extract text from supported attachments.
 
 **Credentials outside the account file.** Password accounts read their
 password from the environment. Yandex OAuth tokens use the configured Python
@@ -18,7 +18,8 @@ keyring backend. Use a protected system backend such as Windows Credential
 Locker, macOS Keychain, or Secret Service on Linux. Before authorizing, check
 the selected backend with
 `uv run python -c "import keyring; print(keyring.get_keyring())"`. If it shows
-a chain of backends, configure a specific protected backend. A headless Linux
+`ChainerBackend`, configure a specific protected backend before authorizing.
+A chain can include plaintext storage from `keyrings.alt`. A headless Linux
 session needs access to a credential service.
 [Keyring backend setup](https://keyring.readthedocs.io/en/latest/)
 
@@ -37,11 +38,12 @@ git clone https://github.com/MaxRyabov/EMailMcp
 cd EMailMcp
 cp accounts.example.toml accounts.toml
 $EDITOR accounts.toml           # add your accounts
-printf 'IMAP app password: '
-IFS= read -rs PERSONAL_IMAP_PASSWORD
-printf '\n'
-export PERSONAL_IMAP_PASSWORD
-uv run imap-mcp                 # starts the MCP server on stdio
+(
+  printf 'IMAP app password: '
+  IFS= read -rs PERSONAL_IMAP_PASSWORD || exit 1
+  printf '\n'
+  PERSONAL_IMAP_PASSWORD="$PERSONAL_IMAP_PASSWORD" uv run imap-mcp
+)
 ```
 
 That's it. Register it with your MCP client (below) and start asking about
@@ -194,6 +196,8 @@ Both return an object; one row per message:
 
 `limit` is per account, 25 by default, at most 100 (`limit_capped` says it was
 cut). Messages over 128 KB get `snippet: null` and are not downloaded. The
+snippet fetch reads at most 3 MiB of IMAP literals per command. If the server
+exceeds that limit, the list still returns headers with `snippet: null`. The
 answer stays under 45 000 characters; the oldest rows are dropped first
 (`truncated`). If one account is down, it lands in `errors` and the other
 accounts still answer. If the account errors alone exceed the budget, the
@@ -207,7 +211,8 @@ converted, hidden elements removed and marked). Long bodies come in windows of
 Each attachment comes with `index`, `filename`, `content_type`, `size`, `inline`
 and `extractable` (with a `reason` when false); contents are never included.
 The server skips loading messages reported as larger than 40 MiB. It also
-closes the IMAP connection if a command's response exceeds 40 MiB of literal data.
+closes the IMAP connection if a command's response exceeds 40 MiB of literal
+data or 8 MiB of protocol lines.
 
 **`get_attachment_text(id, index, offset?, max_chars?)`** the text of one
 attachment: PDF (the first 50 pages, `pages_total` and `pages_read`), DOCX
