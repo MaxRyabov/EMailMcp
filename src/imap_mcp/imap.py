@@ -204,35 +204,25 @@ def rows(
     return out
 
 
-def _attachments(msg: MailMessage) -> list[dict]:
-    return [
-        {
-            "index": i,
-            "filename": att.filename,
-            "content_type": att.content_type,
-            "size": att.size,
-            "inline": att.content_disposition == "inline" or bool(att.content_id),
-        }
-        for i, att in enumerate(msg.attachments)
-    ]
-
-
-def read_message(box: MailBox, mid: ids.MessageId) -> dict:
-    """One message by id; the body is the whole text, the caller cuts the window."""
+def fetch_message(box: MailBox, mid: ids.MessageId) -> tuple[MailMessage, bool]:
+    """The message by id and whether it was downloaded whole (not over 40 MB)."""
     if examine(box, mid.folder) != mid.uidvalidity:
         raise MailError("список устарел, повторите list_emails/search_emails")
     head = _fetch(box, [mid.uid], headers_only=True).get(mid.uid)
     if head is None:
         raise MailError("письмо не найдено: удалено или перемещено")
-    msg = (
-        head
-        if head.size_rfc822 > BODY_MAX_SIZE
-        else _fetch(box, [mid.uid], headers_only=False).get(mid.uid)
-    )
+    if head.size_rfc822 > BODY_MAX_SIZE:
+        return head, False
+    msg = _fetch(box, [mid.uid], headers_only=False).get(mid.uid)
     if msg is None:
         raise MailError("письмо не найдено: удалено или перемещено")
+    return msg, True
+
+
+def message_header_fields(msg: MailMessage, mid: ids.MessageId) -> dict:
+    """Fields available from both a headers-only and a full message."""
     date = message_date(msg)
-    out = {
+    return {
         "account": mid.account,
         "id": str(mid),
         "folder": mid.folder,
@@ -244,10 +234,5 @@ def read_message(box: MailBox, mid: ids.MessageId) -> dict:
         "date": date.isoformat() if date else None,
         "unread": "\\Seen" not in msg.flags,
         "message_id": msg.headers.get("message-id", [None])[0],
-        "size": head.size_rfc822,
+        "size": msg.size_rfc822,
     }
-    if msg is head:
-        out.update(body=None, attachments=None, note="письмо больше 40 МБ, тело не загружено")
-    else:
-        out.update(body=body_text(msg), attachments=_attachments(msg))
-    return out
