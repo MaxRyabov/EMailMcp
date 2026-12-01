@@ -12,7 +12,7 @@ Sync delta specs from a change to main specs.
 
 This is an **agent-driven** operation - you will read delta specs and directly edit main specs to apply the changes. This allows intelligent merging (e.g., adding a scenario without copying the entire requirement).
 
-**CLI arguments:** Before running any example, validate the change name against `^[a-z0-9]+(?:-[a-z0-9]+)*$` and match store, schema, and artifact IDs against the relevant CLI inventory or status output. Use literal argument values. Do not paste raw substitutions into shell source. Stop if a value cannot be validated or passed safely.
+**CLI arguments:** Require change and store IDs to match `^[a-z0-9]+(?:-[a-z0-9]+)*$`. For schema and artifact IDs use `^[a-zA-Z0-9][a-zA-Z0-9_-]*$`; for a capability, apply the lowercase pattern to each slash-separated segment. Also match existing IDs against the relevant CLI inventory. Pass literal arguments and never put raw input in shell source. Stop on invalid IDs or failed, missing, or malformed CLI results before using their paths or writing files. Preserve any explicit optional-command behavior described below.
 
 **Store selection:** If the user names a store (a store is a standalone OpenSpec repo registered on this machine) or the work lives in one, run `openspec store list --json` to discover registered store ids, then pass `--store "<id>"` on the commands that read or write specs and changes (`new change`, `status`, `instructions`, `list`, `show`, `validate`, `archive`, `doctor`, `context`, `schemas`, `view`). Once selected, treat `--store "<id>"` as sticky for the rest of the workflow. Every unscoped example of those commands below is shorthand: before running it, append the flag. For example, run `openspec status --change "<name>" --json --store "<id>"`, not the unscoped form shown below. Other commands do not take the flag. Hints printed by commands already carry the flag; keep it on follow-ups. Without a store, commands act on the nearest local `openspec/` root.
 
@@ -27,16 +27,13 @@ In both branches, never create the root as a side effect: do not run `openspec i
 
 `<capability-path>` is the spec directory relative to `specs/` (for example, `user-auth` or `identity/user-auth`). Preserve the full path from each delta spec when resolving its main spec.
 
-**Input**: Optionally specify a change name. If omitted, check if it can be inferred from conversation context. If vague or ambiguous you MUST prompt for available changes.
+**Input**: Use the change explicitly named for sync. If the user omitted it, ask which change to sync, even when only one is active. When invoked by archive, use the change and sync selection the user already confirmed.
 
 **Steps**
 
 1. **Select the change**
 
-   If a name is provided, use it. Otherwise:
-   - Infer from conversation context if the user mentioned a change
-   - Auto-select if only one active change exists
-   - If ambiguous, run `openspec list --json` to get available changes and ask the user to select one
+   Run `openspec list --json` if you need to show the user which changes can be selected. Never infer the target of a main-spec write.
 
    When prompting, show changes that have delta specs (under `specs/` directory).
 
@@ -49,7 +46,7 @@ In both branches, never create the root as a side effect: do not run `openspec i
    openspec status --change "<name>" --json
    ```
 
-   Require a zero exit code and valid JSON matching the selected change and root. If either check fails, stop before reading paths or making any edits. Main specs live under the returned `planningHome.root` in `openspec/specs/`, including for a selected store.
+   Require a zero exit code and valid JSON matching the selected change and root. Check that the returned `changeRoot` resolves to the named change under the selected root's `openspec/changes/`. Main specs are under the same root's `openspec/specs/`. Stop before writing if the mode is not `repo-local` or any check fails.
 
 3. **Find delta specs**
 
@@ -107,26 +104,17 @@ In both branches, never create the root as a side effect: do not run `openspec i
 
    b. **Read the main spec** at `<planningHome.root>/openspec/specs/<capability-path>/spec.md` (may not exist yet)
 
-      **If it does not exist yet** (a new capability), match what `openspec archive` does:
-      only ADDED requirements may be applied - step d creates the spec from them.
-      MODIFIED and RENAMED have no requirement to act on, so stop the sync for that
-      capability and report that its main spec does not exist and only ADDED is allowed
-      for a new spec; never invent the missing requirement. REMOVED has nothing to
-      remove - skip it and warn.
+      If the main spec is missing, use step d as the sole creation procedure.
 
    c. **Apply changes intelligently**:
 
       **ADDED Requirements:**
       - If requirement doesn't exist in main spec → add it
-      - If requirement already exists → update it to match (treat as implicit MODIFIED)
+      - If an identical requirement already exists, leave it unchanged. If it differs, report the conflict and ask the user to reconcile the delta as a MODIFIED requirement before writing.
 
       **MODIFIED Requirements:**
-      - Find the requirement in main spec
-      - Apply the changes - this can be:
-        - Adding new scenarios the main spec does not have yet
-        - Modifying existing scenarios
-        - Changing the requirement description
-      - Preserve scenarios/content not mentioned in the delta
+      - Find the existing requirement. Use the complete MODIFIED block, including its body and every scenario that survives the change.
+      - If an existing scenario is omitted, stop and ask the user to reconcile the delta. Preserve all requirements and other content the delta does not address.
 
       **REMOVED Requirements:**
       - Remove the entire requirement block from main spec
@@ -165,8 +153,8 @@ In both branches, never create the root as a side effect: do not run `openspec i
         (this is what `openspec archive` does; it warns and moves on)
 
    d. **Create new main spec** if capability doesn't exist yet:
-      - Only when the delta has ADDED requirements to put in it and no MODIFIED or
-        RENAMED requirements blocked this capability in step b. Otherwise create nothing
+      - Only when the delta has ADDED requirements and no MODIFIED or RENAMED
+        requirements. Otherwise create nothing
         and leave the specs directory untouched. For a REMOVED-only delta, if the change's
         `.openspec.yaml` declares `retire_capabilities: true`, report it as already retired
         and continue without recreating the spec. Without that marker, report the sync as blocked:
@@ -182,7 +170,10 @@ In both branches, never create the root as a side effect: do not run `openspec i
 5. **Validate updated main specs**
 
    Run `openspec validate --specs` with the same selected-root flags used earlier.
-   If validation fails, report the problems and do not claim the sync succeeded.
+   Record the pre-sync state of affected paths before making changes. If validation
+   fails, report the errors and which paths this run changed. Restore only this
+   run's changes where the current content still matches what it wrote. Leave
+   concurrent or pre-existing edits intact and report anything requiring recovery.
 
 6. **Show summary**
 

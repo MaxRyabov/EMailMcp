@@ -10,7 +10,7 @@ metadata:
 
 Implement tasks from an OpenSpec change.
 
-**CLI arguments:** Before running any example, validate the change name against `^[a-z0-9]+(?:-[a-z0-9]+)*$` and match store, schema, and artifact IDs against the relevant CLI inventory or status output. Use literal argument values. Do not paste raw substitutions into shell source. Stop if a value cannot be validated or passed safely.
+**CLI arguments:** Require change and store IDs to match `^[a-z0-9]+(?:-[a-z0-9]+)*$`. For schema and artifact IDs use `^[a-zA-Z0-9][a-zA-Z0-9_-]*$`; for a capability, apply the lowercase pattern to each slash-separated segment. Also match existing IDs against the relevant CLI inventory. Pass literal arguments and never put raw input in shell source. Stop on invalid IDs or failed, missing, or malformed CLI results before using their paths or writing files. Preserve any explicit optional-command behavior described below.
 
 **Store selection:** If the user names a store (a store is a standalone OpenSpec repo registered on this machine) or the work lives in one, run `openspec store list --json` to discover registered store ids, then pass `--store "<id>"` on the commands that read or write specs and changes (`new change`, `status`, `instructions`, `list`, `show`, `validate`, `archive`, `doctor`, `context`, `schemas`, `view`). Once selected, treat `--store "<id>"` as sticky for the rest of the workflow. Every unscoped example of those commands below is shorthand: before running it, append the flag. For example, run `openspec status --change "<name>" --json --store "<id>"`, not the unscoped form shown below. Other commands do not take the flag. Hints printed by commands already carry the flag; keep it on follow-ups. Without a store, commands act on the nearest local `openspec/` root.
 
@@ -60,7 +60,7 @@ In both branches, never create the root as a side effect: do not run `openspec i
    - Optional `operationGuidance`: current advisory guidance for apply
    - `missingArtifacts` (when present): required artifact ids with no output
 
-   **Workspace guard:** Read `actionContext` from status JSON. When `actionContext.mode` is `workspace-planning`, stop before any write if `actionContext.allowedEditRoots` is missing or empty or `actionContext.requiresAffectedAreaSelection` is true. Ask the user to select an implementation area. Keep implementation writes inside the resolved, explicitly selected edit roots, and planning writes inside `changeRoot`.
+   **Workspace guard:** Read `actionContext` from status JSON. Stop before writes if the mode is missing or unknown, the edit roots are empty, or `requiresAffectedAreaSelection` is true. In workspace-planning mode, require an explicitly selected implementation area. Resolve the current checkout or selected registered store independently, and verify `changeRoot` matches the named child of its changes directory. Implementation edits belong only in the independently identified project and in CLI-approved edit roots. Planning writes stay inside `changeRoot`.
 
    **Handle states:**
    - If `state: "blocked"`: show the message and pause implementation.

@@ -12,7 +12,7 @@ Use this when the user asks how OpenSpec works or how to set it up. Check the in
 ## Checking things
 
 - See [Checking progress](where-things-stand.md) for listing and inspecting changes and specs.
-- Check the files are well formed: `openspec validate "<name>"`, or `openspec validate --all`.
+- Check the files are well formed with `openspec validate` and a validated lowercase kebab-case change ID as one literal argument, or run `openspec validate --all`.
 - A dashboard of everything: `openspec view`.
 
 ## Setting things up

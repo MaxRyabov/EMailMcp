@@ -18,13 +18,13 @@ I'll create a change with the artifacts your schema defines. With the default sp
 - design.md (how)
 - tasks.md (implementation steps)
 
-`<capability-path>` is the spec directory relative to `specs/` (for example, `user-auth` or `identity/user-auth`). Preserve an existing capability's full path and follow the project's established organization for new capabilities.
+`<capability-path>` is relative to the selected change's `specs/` (for example, `user-auth` or `identity/user-auth`). Require each segment to be lowercase kebab case. Reject absolute paths, empty segments, backslashes, and parent traversal. Resolve links and verify the actual path stays within the selected change's specs.
 
 When the user is ready to implement, they must start the apply workflow explicitly.
 
 ---
 
-**CLI arguments:** Before running any example, validate the change name against `^[a-z0-9]+(?:-[a-z0-9]+)*$` and match store, schema, and artifact IDs against the relevant CLI inventory or status output. Use literal argument values. Do not paste raw substitutions into shell source. Stop if a value cannot be validated or passed safely.
+**CLI arguments:** Require change and store IDs to match `^[a-z0-9]+(?:-[a-z0-9]+)*$`. For schema and artifact IDs use `^[a-zA-Z0-9][a-zA-Z0-9_-]*$`; for a capability, apply the lowercase pattern to each slash-separated segment. Also match existing IDs against the relevant CLI inventory. Pass literal arguments and never put raw input in shell source. Stop on invalid IDs or failed, missing, or malformed CLI results before using their paths or writing files. Preserve any explicit optional-command behavior described below.
 
 **Store selection:** If the user names a store (a store is a standalone OpenSpec repo registered on this machine) or the work lives in one, run `openspec store list --json` to discover registered store ids, then pass `--store "<id>"` on the commands that read or write specs and changes (`new change`, `status`, `instructions`, `list`, `show`, `validate`, `archive`, `doctor`, `context`, `schemas`, `view`). Once selected, treat `--store "<id>"` as sticky for the rest of the workflow. Every unscoped example of those commands below is shorthand: before running it, append the flag. For example, run `openspec status --change "<name>" --json --store "<id>"`, not the unscoped form shown below. Other commands do not take the flag. Hints printed by commands already carry the flag; keep it on follow-ups. Without a store, commands act on the nearest local `openspec/` root.
 
@@ -131,7 +131,7 @@ In both branches, never create the root as a side effect: do not run `openspec i
       - The required set is `applyRequires` plus every artifact reachable from those by following the `requires` edges in `status --json` - walk them transitively (spec-driven closes over proposal, specs, design, tasks). Leave artifacts outside that set alone
       - `status` is file-existence only, so an `applyRequires` artifact reading `done` does NOT mean its dependencies exist - writing `tasks.md` early marks `tasks` done while `specs` was never written. Use each artifact's `requires` edges, not its `status`, to build the required set: a `done` artifact still lists what it depends on
       - An artifact already reading `status: "skipped"` is satisfied: the change declares `skip_specs` in `.openspec.yaml`, so its files must NOT exist. Never try to create one
-      - Create every artifact in the required set that is missing, then re-check - creating one can unblock others
+      - Create missing artifacts in dependency order. If a write fails or refreshing status shows no progress, report the blocker instead of repeating the same operation.
       - Skip one only when `status` already reports it `skipped`, or when its own `instruction` says it is conditional: run `openspec instructions <artifact-id> --change "<name>" --json` and skip only if its `instruction` field marks it optional (e.g. "create only if..."). Spec-driven's `design.md` qualifies; `specs` qualifies only via the `skipped` status above, never by your own judgment. Tell the user, and do not reconsider it
       - Dependencies are enablers, not gates: if a required artifact is still `blocked` only because you skipped a conditional dependency, write it anyway
       - Stop when every artifact in the required set is `done`, `skipped`, or was deliberately skipped
@@ -151,7 +151,7 @@ After completing all artifacts, summarize:
 - Change name and location
 - List of artifacts created with brief descriptions, plus any conditional artifact you skipped and why
 - What's ready: "All artifacts needed for implementation are ready."
-- Prompt: "The plan is ready for review. When you’re ready, ask me to apply it."
+- Prompt: "The plan is ready for review. When you're ready, ask me to apply it."
 
 **Artifact Creation Guidelines**
 

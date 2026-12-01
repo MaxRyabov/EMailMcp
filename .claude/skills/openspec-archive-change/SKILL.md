@@ -10,7 +10,7 @@ metadata:
 
 Archive a completed change in the experimental workflow.
 
-**CLI arguments:** Before running any example, validate the change name against `^[a-z0-9]+(?:-[a-z0-9]+)*$` and match store, schema, and artifact IDs against the relevant CLI inventory or status output. Use literal argument values. Do not paste raw substitutions into shell source. Stop if a value cannot be validated or passed safely.
+**CLI arguments:** Require change and store IDs to match `^[a-z0-9]+(?:-[a-z0-9]+)*$`. For schema and artifact IDs use `^[a-zA-Z0-9][a-zA-Z0-9_-]*$`; for a capability, apply the lowercase pattern to each slash-separated segment. Also match existing IDs against the relevant CLI inventory. Pass literal arguments and never put raw input in shell source. Stop on invalid IDs or failed, missing, or malformed CLI results before using their paths or writing files. Preserve any explicit optional-command behavior described below.
 
 **Store selection:** If the user names a store (a store is a standalone OpenSpec repo registered on this machine) or the work lives in one, run `openspec store list --json` to discover registered store ids, then pass `--store "<id>"` on the commands that read or write specs and changes (`new change`, `status`, `instructions`, `list`, `show`, `validate`, `archive`, `doctor`, `context`, `schemas`, `view`). Once selected, treat `--store "<id>"` as sticky for the rest of the workflow. Every unscoped example of those commands below is shorthand: before running it, append the flag. For example, run `openspec status --change "<name>" --json --store "<id>"`, not the unscoped form shown below. Other commands do not take the flag. Hints printed by commands already carry the flag; keep it on follow-ups. Without a store, commands act on the nearest local `openspec/` root.
 
@@ -44,8 +44,11 @@ In both branches, never create the root as a side effect: do not run `openspec i
 
    Run `openspec status --change "<name>" --json` with the selected-root flags. Read
    the `schemaName`, `planningHome`, `changeRoot`, `artifactPaths`, `actionContext`, and
-   artifact statuses. Verify the change and archive paths against this planning
-   home as described in `AGENTS.md`.
+   artifact statuses. Stop if `actionContext.mode` is not `repo-local`. Resolve
+   the selected project or store root independently. Require
+   `planningHome.changesDir` to match its `openspec/changes/`, and
+   `changeRoot` to match the named child after resolving links and junctions.
+   Check archive paths under that same verified changes directory.
 
    **Load current archive inputs:**
    ```bash
@@ -152,15 +155,17 @@ In both branches, never create the root as a side effect: do not run `openspec i
    the same merge and retirement rules inline. Before any main-spec write,
    confirm each proposed retirement with the user, naming the file and its
    Purpose. Stop if confirmation is unavailable. Reuse an explicit
-   confirmation already obtained during archive selection.
+   confirmation only if the user explicitly named and approved deleting that spec.
 
-   If the sync reports any stop or blocking condition, treat the sync as failed.
-   Stop the archive immediately. Do not perform the post-sync content comparison and do not move its `changeRoot`.
+   If sync reports any blocker, stop the archive immediately. Skip success
+   verification and keep the change in place.
    The change directory is still in place. Compare affected main specs with
    their pre-sync state and report any partial writes for recovery. Preserve
    unrelated edits and do not roll back user changes automatically.
 
-   After the sync writes each main spec, verify its structure against the canonical sync contract:
+   After either sync route, run `openspec validate --specs` with the selected-root
+   flags. Stop before moving the change if validation fails. Then verify
+   the synced specs against the canonical sync contract:
    - A new main spec starts with a `# <capability> Specification` title. An existing main spec keeps its title exactly as it is.
    - Preserve existing `## Purpose` sections completely untouched for established main specs.
    - For a new main spec, copy the delta `## Purpose` verbatim. Warn only if the purpose text is shorter than standard validation expects. Do not regenerate or rewrite existing authored purpose. If no usable `## Purpose` is provided, use the existing TBD Purpose behavior and warning.
