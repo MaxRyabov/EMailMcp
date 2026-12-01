@@ -219,6 +219,9 @@ target an existing change. Run `openspec list --json` in a terminal to see
 what is in progress. To continue in the other client, open the same checkout
 and pass the same change name to the apply skill.
 
+If syncing would remove every requirement from an existing main spec, the
+skills stop and report the affected file for manual retirement.
+
 The skills are checked in, so a fresh clone only needs the CLI installation
 above. When upgrading OpenSpec, regenerate the upstream templates in a scratch
 checkout using the project's workflow set:

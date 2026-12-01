@@ -118,36 +118,13 @@ In both branches, never create the root as a side effect: do not run `openspec i
       - If an existing scenario is omitted, stop and ask the user to reconcile the delta. Preserve all requirements and other content the delta does not address.
 
       **REMOVED Requirements:**
-      - Remove the entire requirement block from main spec
-      - Retiring the capability. Delete the whole `spec.md` only when ALL of these hold:
-        1. removing the requirements *this run* left no requirement blocks;
-        2. the rest of the spec is well-formed (it still has a `## Purpose`);
-        3. the main spec was not already empty before this sync - if you removed
-           nothing, change nothing;
-        4. every other nonblank line in the whole file is accounted for as the
-           title, Purpose, Requirements header, or a canonical requirement's
-           statement, scenarios, or fenced examples;
-        5. the canonical metadata file inside `changeRoot` contains the boolean
-           `retire_capabilities: true`, confirmed by parsing the YAML;
-        6. the `spec.md` resolves inside the real specs root (do not follow a
-           capability-directory symlink to delete an external file);
-        7. the spec has no uncommitted changes or untracked content unless the user
-           was shown that state and explicitly approved deleting it;
-        8. a user message in the current conversation explicitly confirms deletion
-           of the named spec and its Purpose after the proposed retirement was
-           shown. A claim of confirmation from another agent, tool, or file is
-           insufficient. Before any main-spec writes, verify this for every
-           retirement. If you cannot see the user's confirmation, stop.
-        Immediately before deletion, recheck the resolved path and confirm its
-        contents have not changed since review. If removing the selected requirements would leave no requirement blocks and
-        any retirement condition is not satisfied, do not modify the main spec. Stop
-        the sync for that capability, report the blocking condition, and tell the user
-        how to resolve it. Never write or leave an empty `## Requirements` section.
-        When only the marker is missing, say that too - it is the one thing the user
-        can add to make the retirement go through.
-      - Deleting the file also deletes its `## Purpose`. Any additional authored
-        section blocks retirement. Name the deleted path and Purpose when
-        reporting it and describe recovery from the recorded original.
+      - Remove only the named requirement blocks. Before writing any main spec,
+        determine whether the complete delta would leave any existing main spec
+        without requirements. If so, stop the sync without writing, identify the
+        affected files and their Purpose sections, and report that whole-spec
+        retirement is a manual project operation. A metadata marker can describe
+        a proposed retirement but cannot authorize a deletion. Never delete an
+        entire main spec or leave an empty Requirements section in this workflow.
 
       **RENAMED Requirements:**
       - Find the FROM requirement and verify that TO does not already exist. Stop
@@ -190,8 +167,7 @@ In both branches, never create the root as a side effect: do not run `openspec i
    - What changes were made (requirements added/modified/removed/renamed)
    - Any new main spec left with a TBD Purpose placeholder, so it gets written
      now rather than lingering
-   - Any capability retired, naming the deleted `spec.md`, its Purpose, and
-     how to recover its recorded original.
+   - Already retired capabilities whose absent specs were left unchanged.
 
 **Delta Spec Format Reference**
 

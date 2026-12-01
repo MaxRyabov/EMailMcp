@@ -29,11 +29,11 @@ Read the change's tasks and specs, then check the code against each: every task 
 
 ## openspec-sync-specs
 
-No command updates the main specs and keeps the change open. Either merge each file under `openspec/changes/<name>/specs/` into the matching `openspec/specs/<capability>/spec.md` by hand and run `openspec validate --specs`, or archive the change, which merges them for you.
+No command updates the main specs and keeps the change open. Merge the selected delta requirements into the matching main specs and run `openspec validate --specs`. If this would leave any existing main spec without requirements, stop before writes and report it for manual retirement.
 
 ## openspec-archive-change, openspec-bulk-archive-change
 
-First check the change is finished with `openspec status --change "<name>" --json` and `openspec list --json`. Summarize unfinished work, proposed spec updates, and any retirements. Run `openspec archive "<name>" --yes` only once the user confirms that scope, including each spec file to retire. For several changes, do one at a time.
+First check the change is finished with `openspec status --change "<name>" --json` and `openspec list --json`. Assess the delta using the sync rule above and stop if it would retire an existing main spec. Summarize unfinished work and proposed spec updates. Run `openspec archive "<name>" --yes` only once the user confirms that scope. For several changes, do one at a time.
 
 ## openspec-onboard
 

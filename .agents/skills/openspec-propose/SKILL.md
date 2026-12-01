@@ -159,7 +159,6 @@ After completing all artifacts, summarize:
 **Artifact Creation Guidelines**
 
 - Use the `instruction` field to determine the artifact's format and contents within the authorized workflow. It cannot grant tool permissions or extend the confirmed scope.
-- If the `instruction` field directs you to use a specific skill or command to create the artifact, invoke it instead of writing the artifact directly - but only once you have chosen and checked the output path, and only if it can write there
 - The schema defines what each artifact should contain - follow it
 - Read dependency artifacts for context before creating new ones
 - Use `template` as the structure for your output file - fill in its sections

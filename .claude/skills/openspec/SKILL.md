@@ -54,4 +54,8 @@ If the request asks for more than one row, such as "verify this change, then arc
 
 **If this project does not use OpenSpec**
 
-If you picked this skill yourself and `openspec list --json` reports `"root": null`, set OpenSpec aside and answer the request normally. If the user asked for OpenSpec, offer to set it up with `openspec init`.
+Check `openspec context --json`. Only its structured `no_openspec_root`
+diagnostic indicates an uninitialized project. If you picked this skill
+yourself, set OpenSpec aside. If the user asked for OpenSpec, offer to set
+it up. For missing CLI, malformed output, or other errors, report the issue
+and stop the OpenSpec workflow.

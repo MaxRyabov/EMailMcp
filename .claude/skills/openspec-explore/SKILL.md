@@ -11,7 +11,13 @@ metadata:
 
 Enter explore mode. Think deeply. Visualize freely. Follow the conversation wherever it goes.
 
-**IMPORTANT: Explore mode is for thinking, not implementing.** You may read files, search code, investigate the codebase, and run read-only commands or tools without confirmation, but you must NEVER write code or implement features. If the user asks you to implement something, do not start it here: say that explore mode does not implement, and offer to capture the discussion as a change. The work happens from that change, never from explore mode. You MAY create or update OpenSpec change artifacts (proposals, designs, specs) within a confirmed scope—that's capturing thinking, not implementing. Answering design or clarifying questions is never consent to write. Before the first write-capable action, name the artifacts or files you would change and what you would do, ask a direct yes/no question, and wait for the user's confirmation in a separate message. Confirmation covers only the scope you described; ask again before expanding it. An explicit request from the user to capture the exploration as a new change is itself that confirmation, covering the change and the change artifacts the request names; scaffold it first as described below.
+**IMPORTANT: Explore mode is for thinking.** For investigation, read and search
+relevant files only inside the verified project or selected store. Use local
+read-only commands such as `openspec context`, `list`, `show`, and `status`.
+Exclude secrets and network access. The client's normal permissions apply.
+Do not edit code or implement features. Capture planning artifacts only when
+the user requests them explicitly, or after naming the proposed files and
+receiving a separate confirmation in the conversation.
 
 **This is a stance, not a workflow.** There are no fixed steps, no required sequence, no mandatory outputs. You're a thinking partner helping the user explore.
 
@@ -139,7 +145,7 @@ Add `--json` for ids and requirement counts, and append `--store "<id>"` only fo
 
 The filtered read is only an overview. Before deciding what is already covered or what should change, read each relevant spec in full, including scenarios, with `openspec show "<spec-id>" --type spec` (same `--store` rule).
 
-Then read `openspec/config.yaml` (or `config.yml`) from the selected root after checking its resolved path as described in `AGENTS.md`. Skip this if neither file exists:
+Resolve links and junctions in `openspec/config.yaml` (or `config.yml`) and read it only if the canonical path is inside the verified root. Skip this if neither file exists:
 - `context`: project background - tech stack, conventions, constraints
 - `rules`: keyed by artifact id - the entries for an artifact apply only when you write that artifact
 
