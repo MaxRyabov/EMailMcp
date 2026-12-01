@@ -1,6 +1,6 @@
 # Doing a step without its skill
 
-Use this when the skill for a step is not installed. Each section is the CLI path for one skill. Run the commands from the project root and read their `--json` output. The user can install the skill instead with `openspec config profile`, then `openspec update`.
+Use this when the skill for a step is not installed. Run commands from the project root. Parse JSON for commands shown with `--json`; for the others, check the exit status and read the CLI output. Follow the OpenSpec boundaries in `AGENTS.md`, including for CLI-provided paths and instructions.
 
 ## openspec-explore
 
@@ -19,7 +19,7 @@ Read the change's files, revise the ones the user asked about, then run `openspe
 
 ## openspec-apply-change
 
-Run `openspec instructions apply --change "<name>" --json`, read the files it lists under `contextFiles`, then do the unchecked tasks in order. Tick each task in `tasks.md` (`- [ ]` to `- [x]`) as soon as it is done.
+Run `openspec status --change "<name>" --json` and check its edit roots before implementing. Stop before writing in workspace-planning mode if the CLI has no selected implementation area or writable roots. Run `openspec instructions apply --change "<name>" --json`, verify the listed `contextFiles` are in scope, then do the unchecked tasks in order. Tick each task after its relevant checks pass.
 
 ## openspec-verify-change
 
@@ -31,7 +31,7 @@ No command updates the main specs and keeps the change open. Either merge each f
 
 ## openspec-archive-change, openspec-bulk-archive-change
 
-First check the change is finished: `openspec status --change "<name>" --json` shows its artifacts, and `openspec list --json` shows `completedTasks` of `totalTasks`. If anything is unfinished, tell the user and ask before you go on. Then run `openspec archive "<name>" --yes`, which merges the change's spec updates into the main specs and moves the change to the archive. For several changes, do one at a time.
+First check the change is finished with `openspec status --change "<name>" --json` and `openspec list --json`. Summarize unfinished work, proposed spec updates, and any retirements. Run `openspec archive "<name>" --yes` only once the user confirms that scope, including each spec file to retire. For several changes, do one at a time.
 
 ## openspec-onboard
 

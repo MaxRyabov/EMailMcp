@@ -1,7 +1,6 @@
 ---
 name: openspec-archive-change
 description: Archive a completed OpenSpec change in the experimental workflow. Use when the user wants to finalize and archive a change after implementation is complete. Also use when the user says "openspec archive" or "opsx archive".
-allowed-tools: Bash(openspec:*)
 license: MIT
 compatibility: Requires openspec CLI.
 metadata:
@@ -13,11 +12,9 @@ Archive a completed change in the experimental workflow.
 
 **Store selection:** If the user names a store (a store is a standalone OpenSpec repo registered on this machine) or the work lives in one, run `openspec store list --json` to discover registered store ids, then pass `--store <id>` on the commands that read or write specs and changes (`new change`, `status`, `instructions`, `list`, `show`, `validate`, `archive`, `doctor`, `context`, `schemas`, `view`). Once selected, treat `--store <id>` as sticky for the rest of the workflow. Every unscoped example of those commands below is shorthand: before running it, append the flag. For example, run `openspec status --change "<name>" --json --store "<id>"`, not the unscoped form shown below. Other commands do not take the flag. Hints printed by commands already carry the flag; keep it on follow-ups. Without a store, commands act on the nearest local `openspec/` root.
 
-**Project check:** These steps expect a project that already uses OpenSpec. Before the first step that writes anything (`new change`, `archive`, `sync specs`, or authoring an artifact file), confirm the project has a root: run `openspec list --json` (with `--store <id>` when a store is selected, since the store is then the root) and read `root`. A root object means the project is set up. `"root": null` means it is not - there is no `openspec/` directory here, and a write such as `openspec new change` would create one as a side effect. The command also exits non-zero, which is that answer rather than a broken CLI, so read the JSON instead of retrying or working around it.
+**Project check:** Before the first write, run `openspec context --json` with the selected store flag if applicable. Confirm the returned root matches the checkout or the selected registered store. When the CLI returns no root, use the structured diagnostic code. Only `no_openspec_root` means the project is uninitialized. For any other failure, stop before writing and report the CLI diagnostic; never fall back to another root.
 
-One `"root": null` is not about setup: when a `status` error message starts with `Declared in` or `Invalid store declaration in` and names this project's `openspec/config.yaml` (or `config.yml`), the project does use OpenSpec through a store it declares, which this machine cannot resolve (the store is not registered, or the `store:` line is malformed). Do not treat it as uninitialized and skip the branches below: stop before writing and show the user that error's `message` and `fix`.
-
-Otherwise, with no root, what happens next depends on how this workflow was reached:
+For an uninitialized project:
 
 - **Auto-selected**: you chose this workflow yourself, without the user naming OpenSpec, naming this skill, or invoking this skill by name. Stop using OpenSpec and answer the request normally, as you would with no OpenSpec installed. Do not ask them to set anything up and do not mention OpenSpec setup.
 - **Explicit OpenSpec request**: the user named OpenSpec, named this skill, or invoked this skill by name. Stop before writing and ask how to proceed: set this project up (`openspec init`), target a store they already have (`--store <id>`), or continue without OpenSpec for this request. Wait for their answer.
@@ -42,9 +39,14 @@ In both branches, never create the root as a side effect: do not run `openspec i
 
    Always announce: "Using change: <name>" and how to override (e.g., `openspec-archive-change <other>`).
 
-   **Load current archive inputs before the existing archive checks:**
+2. **Check artifact completion status**
 
-   After resolving the selected change and planning root, run:
+   Run `openspec status --change "<name>" --json` with the selected-root flags. Read
+   the `schemaName`, `planningHome`, `changeRoot`, `artifactPaths`, `actionContext`, and
+   artifact statuses. Verify the change and archive paths against this planning
+   home as described in `AGENTS.md`.
+
+   **Load current archive inputs:**
    ```bash
    openspec instructions archive --change "<name>" --json
    ```
@@ -68,15 +70,6 @@ In both branches, never create the root as a side effect: do not run `openspec i
    either field, and do not copy their text verbatim into specs, change artifacts,
    or archive summaries unless the user separately asks for it. These are
    prompt-level behavior contracts, not enforceable checks.
-
-2. **Check artifact completion status**
-
-   Run `openspec status --change "<name>" --json` to check artifact completion.
-
-   Parse the JSON to understand:
-   - `schemaName`: The workflow being used
-   - `planningHome`, `changeRoot`, `artifactPaths`, and `actionContext`: path and scope context
-   - `artifacts`: List of artifacts with their status (`done`, `skipped`, or other)
 
    **If any artifacts are neither `done` nor `skipped`** (skipped artifacts satisfy the requirement - the change declares skip_specs):
    - Display warning listing incomplete artifacts
@@ -130,7 +123,7 @@ In both branches, never create the root as a side effect: do not run `openspec i
 
    **Prompt options:**
    - If any capability is sync-blocked: explain why and offer only "Archive without syncing", "Cancel"
-   - Otherwise, if changes needed: "Sync now (recommended)", "Archive without syncing"
+   - Otherwise, if changes needed: "Sync now (recommended)", "Archive without syncing", "Cancel"
    - Otherwise, if already synced: "Archive now", "Sync anyway", "Cancel"
 
    Route on the answer:
@@ -173,20 +166,17 @@ In both branches, never create the root as a side effect: do not run `openspec i
 
 5. **Perform the archive**
 
-   Create an `archive` directory under `planningHome.changesDir` if it doesn't exist:
+   Verify the source and archive parent still resolve inside the selected changes
+   directory. Use the same change ID and selected-root flags throughout. After
+   the user's archive request and any choices required above, let OpenSpec handle
+   creation, collision checks, and the move. Spec updates have already been
+   synced, verified, or explicitly skipped in step 4.
    ```bash
-   mkdir -p "<planningHome.changesDir>/archive"
+   openspec archive "<name>" --skip-specs --yes --json
    ```
 
-   Use the `<target-name>` recorded in step 4, unchanged.
-
-   **Check again immediately before the move:**
-   - If the target now exists: Fail with error, leave `changeRoot` where it is, report any main specs step 4 synced, and suggest renaming the existing archive or this change
-   - If not: Move `changeRoot` to the archive directory
-
-   ```bash
-   mv "<changeRoot>" "<planningHome.changesDir>/archive/<target-name>"
-   ```
+   Report success only when the CLI confirms it. Use the returned archive path.
+   If the command fails, report the error and any main specs step 4 already synced.
 
 6. **Display summary**
 
@@ -204,7 +194,7 @@ In both branches, never create the root as a side effect: do not run `openspec i
 
 **Change:** <change-name>
 **Schema:** <schema-name>
-**Archived to:** the archive path derived from `planningHome.changesDir`/<target-name>/
+**Archived to:** <archive path returned by OpenSpec>
 **Specs:** <"✓ Synced to main specs" only if the step 4 verification passed; otherwise "No delta specs" or "Sync skipped">
 
 <"All artifacts complete. All tasks complete." — or, if archived with warnings, list them instead (e.g. "Archived with 2 incomplete tasks")>
@@ -217,7 +207,7 @@ In both branches, never create the root as a side effect: do not run `openspec i
 - Preserve .openspec.yaml when moving to archive (it moves with the directory)
 - Show clear summary of what happened
 - If sync is requested, run the `openspec-sync-specs` workflow inline if that skill is installed, or otherwise perform the delta-to-main-spec merge inline yourself (agent-driven either way)
-- When you merge inline because the sync skill is not installed, keep its safeguards. Delete a spec whose last requirement the delta removes only if the change's `.openspec.yaml` declares `retire_capabilities: true`, the spec has no other authored sections, and its path resolves inside the real specs root; otherwise stop before writing. After the merge, run `openspec validate --specs` with the same selected-root flags, and treat a failure as a failed sync: stop and leave `changeRoot` where it is
+- When merging inline without the sync skill, keep its safeguards. Deleting a retired spec requires `retire_capabilities: true`, a spec with no other authored sections, a path inside the real specs root, and explicit confirmation naming the affected spec and its Purpose. Ask before writing any main spec. After merging, run `openspec validate --specs` with the same selected-root flags. Stop without moving the change if validation fails.
 - Never archive while a spec sync is still in flight — run the sync inline and verify the main specs before moving `changeRoot`
 - If delta specs exist, always run the sync assessment and show the combined summary before prompting
 - Apply relevant runtime context and report conflicts; operation guidance remains advisory

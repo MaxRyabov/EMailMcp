@@ -1,6 +1,6 @@
 # Answers to common questions
 
-Use this when the user asks how OpenSpec works or how to set it up. Check an answer against the CLI's own help (`openspec <command> --help`) before you rely on a flag.
+Use this when the user asks how OpenSpec works or how to set it up. Check the installed version and rely on `openspec <command> --help` for supported flags. If help is unavailable, report the limitation and avoid guessing.
 
 ## Where things live
 
@@ -11,9 +11,7 @@ Use this when the user asks how OpenSpec works or how to set it up. Check an ans
 
 ## Checking things
 
-- What is in progress: `openspec list`. The specs: `openspec list --specs`.
-- Where one change stands: `openspec status --change "<name>"`.
-- Read a change or a spec: `openspec show "<name>"`.
+- See [Checking progress](where-things-stand.md) for listing and inspecting changes and specs.
 - Check the files are well formed: `openspec validate "<name>"`, or `openspec validate --all`.
 - A dashboard of everything: `openspec view`.
 
@@ -21,7 +19,7 @@ Use this when the user asks how OpenSpec works or how to set it up. Check an ans
 
 - Set up a project, or add an agent to it: `openspec init`.
 - Choose which skills are installed: `openspec config profile`, then `openspec update` in each project.
-- Refresh the skills after upgrading OpenSpec: `openspec update`.
+- To refresh this repository's skills, follow the README and carry forward the project changes.
 - Teach agents something about this project: add a short line under `context` in `openspec/config.yaml`. Edit the file only after the user approves the wording.
 - See or change the artifact workflow: `openspec schemas` lists the schemas, `openspec templates` shows where each artifact's template comes from.
 

@@ -219,17 +219,18 @@ target an existing change. Run `openspec list --json` in a terminal to see
 what is in progress. To continue in the other client, open the same checkout
 and pass the same change name to the apply skill.
 
-The generated skills are checked in, so a fresh clone only needs the CLI
-installation above. Maintainers can refresh both integrations using the
-project's workflow set, regardless of their personal OpenSpec profile:
+The skills are checked in, so a fresh clone only needs the CLI installation
+above. When upgrading OpenSpec, regenerate the upstream templates in a scratch
+checkout using the project's workflow set:
 
 ```sh
 openspec init --scope project --tools claude,codex --profile core
 ```
 
-Codex discovers skills in `.agents/skills/`. On Windows, OpenSpec also writes
-copies in `.claude/skills/` for Claude Code. Review and commit both generated
-trees together.
+Carry forward the project changes to permissions, paths, and archive and sync
+behavior before bringing the refreshed files back. Codex loads `.agents/skills/`
+and Claude Code loads `.claude/skills/`. Keep the Claude Code copies identical
+to the shared skills and commit the two trees together.
 
 ## License
 
