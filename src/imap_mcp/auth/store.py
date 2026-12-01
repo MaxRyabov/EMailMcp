@@ -12,13 +12,18 @@ from dataclasses import asdict, dataclass
 
 import keyring
 import keyring.errors
-from keyring.backends.Windows import WinVaultKeyring  # importable on every platform
+from keyring.backends import Windows  # importable on every platform
 
 from ..redact import register
 
 SERVICE = "imap-mcp"
 # Credential Manager caps a blob at 2560 bytes, i.e. 1280 UTF-16 characters.
 MAX_RECORD_CHARS = 1280
+_BACKEND_ERRORS: tuple[type[Exception], ...] = (keyring.errors.KeyringError, OSError, RuntimeError)
+# WinVaultKeyring may choose either pywin32-ctypes or pywin32.
+_windows_types = getattr(Windows, "pywintypes", None)
+if _windows_types is not None:
+    _BACKEND_ERRORS += (_windows_types.error,)
 
 
 class StoreError(Exception):
@@ -45,7 +50,7 @@ def _secret_user(key: str) -> str:
 def backend():
     """The active keyring backend, set to machine-local persistence on Windows."""
     kr = keyring.get_keyring()
-    if isinstance(kr, WinVaultKeyring):
+    if isinstance(kr, Windows.WinVaultKeyring):
         kr.persist = "local_machine"
     return kr
 
@@ -60,7 +65,7 @@ def _call(fn, *args):
         return fn(*args)
     except keyring.errors.PasswordDeleteError:
         raise
-    except (keyring.errors.KeyringError, OSError, RuntimeError) as e:
+    except _BACKEND_ERRORS as e:
         raise StoreError(
             f"системное хранилище секретов недоступно (keyring backend {backend_name()}): "
             f"{type(e).__name__}"

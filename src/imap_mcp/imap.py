@@ -43,7 +43,7 @@ def open_box(account: Account, folder: str = "INBOX") -> Iterator[MailBox]:
     status = credential.offline_status()
     if status.status != "ok":
         raise CredentialUnavailable(status.status, f"{account.key}: {status.hint}")
-    box = ReadOnlyMailBox(account.host, port=account.port, verify_tls=account.auth == "oauth")
+    box = ReadOnlyMailBox(account.host, port=account.port)
     try:
         credential.login(box)  # no folder selected yet
         box.folder.set(folder, readonly=True)  # EXAMINE

@@ -15,8 +15,12 @@ search, and read mail and extract text from supported attachments.
 **Credentials outside the account file.** Password accounts read their
 password from the environment. Yandex OAuth tokens use the configured Python
 keyring backend. Use a protected system backend such as Windows Credential
-Locker, macOS Keychain, or Secret Service on Linux. A headless Linux session
-needs access to a credential service. [Keyring backend setup](https://keyring.readthedocs.io/en/latest/)
+Locker, macOS Keychain, or Secret Service on Linux. Before authorizing, check
+the selected backend with
+`uv run python -c "import keyring; print(keyring.get_keyring())"`. If it shows
+a chain of backends, configure a specific protected backend. A headless Linux
+session needs access to a credential service.
+[Keyring backend setup](https://keyring.readthedocs.io/en/latest/)
 
 ## Why IMAP
 
@@ -76,6 +80,19 @@ without connecting. Reauthorize manually when the token is about to expire
 or the account reports `reauth-required`.
 [Yandex setup and troubleshooting in Russian](docs/yandex-setup.ru.md)
 
+Copy the `yandex` block from [accounts.example.toml](accounts.example.toml)
+or use this equivalent configuration:
+
+```toml
+[[account]]
+key = "yandex"
+email = "you@yandex.ru"
+auth = "oauth"
+oauth_provider = "yandex"
+client_id = "your-client-id"
+enabled = true
+```
+
 ### Provider cheat sheet
 
 | Provider | Host | Authentication |
@@ -88,14 +105,17 @@ or the account reports `reauth-required`.
 | Yandex Mail / Yandex 360 | `imap.yandex.com` | [Yandex OAuth](#yandex-oauth) |
 | Outlook.com / Microsoft 365 | not supported | Microsoft IMAP OAuth is outside the supported provider profiles |
 
-All standard providers use port 993 (implicit TLS), the default.
+All standard providers use port 993 (implicit TLS), the default. The client
+verifies the server certificate and hostname before authenticating. For a
+self-hosted mail server, use a certificate for its configured hostname
+and add your private CA to the trust store if needed.
 
 ### Passwords
 
 Each account's `password_env` names an environment variable that must be set
 when the server runs. Use the hidden prompt from Quickstart or inject the
-variable from a secret manager. For example, put 1Password references in an env file and wrap the
-command:
+variable from a secret manager. For example, put 1Password references in a
+local `op.env` file readable only by your user and wrap the command:
 
 ```sh
 op run --env-file=op.env -- uv run imap-mcp
@@ -173,7 +193,8 @@ Both return an object; one row per message:
 cut). Messages over 128 KB get `snippet: null` and are not downloaded. The
 answer stays under 45 000 characters; the oldest rows are dropped first
 (`truncated`). If one account is down, it lands in `errors` and the other
-accounts still answer.
+accounts still answer. If the account errors alone exceed the budget, the
+call returns a short error asking you to specify an account.
 
 **`get_email(id, offset?, max_chars?)`** one message by the `id` from a row:
 headers, attachment metadata and the body as text (plain text preferred, HTML
@@ -216,13 +237,16 @@ run `uv run imap-mcp verify-readonly yandex --trace` separately. After confirmat
 it tries to create a uniquely named folder and to set `\Seen` on an already-read
 message. It attempts to remove the temporary folder on exit and reports the name
 if cleanup fails. A separate client runs the probes, outside the MCP server.
+The trace masks credentials. It can still contain mailbox details such as folder
+names, message UIDs and server replies. Share only anonymized outcomes.
 
 Exit code 0 means the provider denied `CREATE` and either denied `UID STORE`
 or returned `NO` on `SELECT INBOX`. In the latter case the command reports
 `UID STORE` as untested because the provider prevented selecting the folder.
 These replies describe what happened during the probe and can have causes
-other than OAuth permissions. Use a test mailbox or pause other mail clients
-so they cannot change the flag between the search and the probe.
+other than OAuth permissions. Use a test mailbox or a mailbox you can control
+exclusively for the run. `SELECT` and `STORE` can affect server metadata, and
+other sessions can change the flag between the search and the probe.
 Code 1 names the operations the provider answered with a tagged `OK`. For those
 operations, the MCP command guard supplies the read-only protection.
 Code 2 means the check was incomplete. The probe leaves

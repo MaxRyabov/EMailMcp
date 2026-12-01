@@ -138,6 +138,8 @@ def _fit(rows: list[dict], errors: list[ErrorEntry], limit_capped: bool) -> List
 
     if _size(result(len(rows), False)) <= RESPONSE_BUDGET:
         return result(len(rows), False)
+    if _size(result(0, True)) > RESPONSE_BUDGET:
+        raise MailError("ошибки аккаунтов превышают лимит ответа; укажите один аккаунт")
     lo, hi = 0, len(rows) - 1  # the largest n that fits
     while lo < hi:
         mid = (lo + hi + 1) // 2
@@ -191,7 +193,7 @@ def _list(
     def op(a: acct.Account, box: MailBox) -> list[dict]:
         name = imap.resolve_folder(box, folder)
         uidvalidity = imap.examine(box, name)
-        uids = search.uids(box, query, since, unread_only)[:limit]
+        uids = search.uids(box, query, since, unread_only, limit=limit)
         return imap.rows(box, a.key, name, uidvalidity, uids)
 
     rows, errors = _collect(key, op)

@@ -168,13 +168,22 @@ def test_oauth_account_requires_provider_owned_imap_endpoint(write_config, host,
     [
         ('auth = "oauth"\nclient_id = "c"', "config-error: missing oauth_provider"),
         ('auth = "oauth"\noauth_provider = "yandex"', "config-error: missing client_id"),
-        ('auth = "token"', "config-error: invalid auth 'token'"),
+        ('auth = "token"', "config-error: invalid auth, expected one of password, oauth"),
         ("", "config-error: missing password_env"),
     ],
 )
 def test_missing_or_invalid_auth_fields(write_config, entry, error):
     write_config(f'[[account]]\nkey = "y"\nemail = "me@yandex.ru"\nhost = "h"\n{entry}\n')
     assert broken(accounts.load())["y"].startswith(error)
+
+
+@pytest.mark.parametrize("field", ["password", "client_secret", "access_token", "refresh_token"])
+def test_account_config_refuses_inline_credentials_without_echoing_them(write_config, field):
+    secret = "sample-inline-credential"
+    write_config(UPSTREAM + f'\n{field} = "{secret}"\n')
+    error = broken(accounts.load())["work"]
+    assert f"{field} is not allowed" in error
+    assert secret not in error
 
 
 def test_unknown_provider_lists_supported(write_config):

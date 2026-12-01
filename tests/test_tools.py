@@ -1,6 +1,7 @@
 """The mail tools end to end: server -> pool -> guard -> imaplib -> fake IMAP server."""
 
 import asyncio
+import json
 
 import pytest
 from fakeimap import command_verb
@@ -8,7 +9,7 @@ from fakemail import make_message
 from mcp.client import Client
 from mcp.server.mcpserver.exceptions import ToolError
 
-from imap_mcp import accounts, ids, server
+from imap_mcp import accounts, ids, search, server
 
 SEEN = ("\\Seen",)
 
@@ -49,6 +50,18 @@ def test_answer_is_cut_to_the_budget_from_the_oldest(mail):
     days = [r["subject"][:2] for r in out["rows"]]
     assert days[0] == "30" and days == sorted(days, reverse=True)
     assert 0 < len(days) < 30
+
+
+def test_errors_alone_cannot_overflow_the_budget(monkeypatch):
+    oversized = "unreachable " * server.RESPONSE_BUDGET
+    monkeypatch.setattr(
+        server, "_collect", lambda *args: ([], [{"account": "alpha", "error": oversized}])
+    )
+    result = call("list_emails")
+    assert result.is_error
+    text = " ".join(block.text for block in result.content)
+    assert "ошибки аккаунтов превышают лимит ответа" in text
+    assert len(text) < server.RESPONSE_BUDGET
 
 
 def test_all_tools_registered():
@@ -247,6 +260,21 @@ def test_cyrillic_search_carries_since_and_unread(mail):
         assert b"CHARSET UTF-8 SINCE 1-Oct-2026 UNSEEN " in cmd
 
 
+@pytest.mark.parametrize("query, commands", [("invoice", 1), ("счёт", 3)])
+def test_search_retains_only_the_newest_distinct_uids(mail, query, commands):
+    alpha = mail["alpha"]
+    for i in range(12):
+        alpha.add(make_message(subject=query if i % 2 else "other", text=query))
+    account = accounts.get_account("alpha")
+
+    def op(box):
+        box.folder.set("INBOX", readonly=True)
+        return search.uids(box, query, None, False, limit=3)
+
+    assert mail.pool.run(account, op) == [12, 11, 10]
+    assert len(alpha.searches) == commands
+
+
 def test_ascii_search_is_one_command_without_literal(mail):
     alpha = mail["alpha"]
     alpha.add(make_message(subject="Invoice 42"))
@@ -315,8 +343,12 @@ def test_get_email_html_only(mail):
 
 def test_get_email_very_large_message(mail):
     mail["alpha"].add(make_message(), size=45 * 1024 * 1024)
-    msg = server.get_email(first_id())
+    result = call("get_email", {"id": first_id()})
+    assert not result.is_error
+    msg = json.loads(result.content[0].text)
     assert msg["body"] is None and msg["attachments"] is None
+    assert msg["body_chars"] is None and msg["next_offset"] is None
+    assert msg["truncated"] is False
     assert msg["note"] == "письмо больше 40 МБ, тело не загружено"
     assert msg["size"] == 45 * 1024 * 1024
     assert not any(b"BODY.PEEK[]" in c for c in mail["alpha"].fetches)

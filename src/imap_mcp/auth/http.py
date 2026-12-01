@@ -17,7 +17,15 @@ from ..redact import MASK, redact
 
 TIMEOUT = 15
 _SECRET_FIELDS = frozenset(
-    {"access_token", "refresh_token", "client_secret", "device_code", "password"}
+    {
+        "access_token",
+        "refresh_token",
+        "client_secret",
+        "device_code",
+        "code",
+        "code_verifier",
+        "password",
+    }
 )
 
 

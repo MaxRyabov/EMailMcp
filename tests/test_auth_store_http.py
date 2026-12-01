@@ -3,11 +3,12 @@
 import http.client as http_client
 import json
 import urllib.error
+import urllib.parse
 
 import keyring
 import pytest
 from fakehttp import FakeOpener, reply
-from keyring.backends import fail
+from keyring.backends import Windows, fail
 from keyring.backends.Windows import WinVaultKeyring
 
 from imap_mcp.auth import http, store
@@ -96,6 +97,21 @@ def test_persist_local_machine_only_on_windows_backend(memory_keyring):
     assert win.persist == "local_machine"
 
 
+def test_native_windows_keyring_failure_is_reported_without_error_details(monkeypatch):
+    if not hasattr(Windows, "pywintypes"):
+        pytest.skip("native Windows keyring adapter unavailable")
+
+    def refuse_write(credential, flags):
+        raise Windows.pywintypes.error(5, "CredWrite", "private backend diagnostic")
+
+    monkeypatch.setattr(FakeWinVault, "_read_credential", lambda self, target: None)
+    monkeypatch.setattr(Windows.win32cred, "CredWrite", refuse_write)
+    keyring.set_keyring(FakeWinVault())
+    with pytest.raises(store.StoreError, match="FakeWinVault") as error:
+        store.save_tokens("yandex", TOKENS)
+    assert "private backend diagnostic" not in str(error.value)
+
+
 # --- http -------------------------------------------------------------------------
 
 URL = "https://oauth.yandex.ru/token"
@@ -168,3 +184,15 @@ def test_trace_is_redacted(opener):
     joined = "\n".join(lines)
     assert "secret-value-123" not in joined
     assert "y0_secret-access-token" not in joined
+
+
+def test_trace_masks_standard_oauth_form_secrets(opener):
+    opener.script[URL] = [reply(200, {})]
+    fields = {"code": "authorization+/= example", "code_verifier": "pkce+/= example"}
+    lines = []
+    assert http.post_form(URL, fields, lines.append) == {}
+    assert opener.requests == [("POST", URL, fields, 15)]
+    assert lines[0].endswith("code=***&code_verifier=***")
+    for secret in fields.values():
+        assert secret not in lines[0]
+        assert urllib.parse.quote_plus(secret) not in lines[0]

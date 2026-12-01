@@ -245,9 +245,10 @@ def test_unknown_error_code_is_fatal(account, opener, sockets):
     assert str(e.value) == "неизвестный ответ провайдера: weird_new_code (Something new)"
 
 
-def test_narrower_scope_is_not_saved(account, opener, sockets):
-    granted = dict(TOKEN_RESPONSE, scope="login:email")
-    with pytest.raises(oauth.AuthFailed, match="login:email"):
+@pytest.mark.parametrize("scope", ["login:email", "mail:imap_ro mail:imap_full"])
+def test_different_scope_is_not_saved(account, opener, sockets, scope):
+    granted = dict(TOKEN_RESPONSE, scope=scope)
+    with pytest.raises(oauth.AuthFailed, match="токен не сохранён"):
         authorize(account, opener, reply(200, granted))
     assert store.load_tokens("yandex") is None
     assert sockets == []
@@ -364,6 +365,16 @@ def test_oauth_trial_and_read_connections_verify_tls(account, opener, sockets, m
     finally:
         pool.close_all()
     assert verification == [(ssl.CERT_REQUIRED, True)] * 3
+
+
+def test_failed_certificate_check_aborts_oauth_trial_without_saving(account, opener, monkeypatch):
+    def reject_certificate(client, timeout):
+        raise ssl.SSLCertVerificationError("untrusted certificate")
+
+    monkeypatch.setattr(ReadOnlyIMAP4_SSL, "_create_socket", reject_certificate)
+    with pytest.raises(oauth.AuthFailed, match="SSLCertVerificationError"):
+        authorize(account, opener, reply(200, TOKEN_RESPONSE))
+    assert store.load_tokens(account.key) is None
 
 
 def test_oauth_login_refuses_a_mailbox_at_another_host(account, sockets):

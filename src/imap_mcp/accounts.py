@@ -98,10 +98,13 @@ def _parse(raw: object) -> Account:
         raise AccountConfigError(
             "scope is not allowed: access rights come only from the provider profile"
         )
+    for field in ("password", "client_secret", "access_token", "refresh_token"):
+        if field in raw:
+            raise AccountConfigError(f"{field} is not allowed: keep secrets outside accounts.toml")
     auth = raw.get("auth", "password")
     if auth not in AUTH_METHODS:
         expected = ", ".join(AUTH_METHODS)
-        raise AccountConfigError(f"invalid auth {auth!r}, expected one of {expected}")
+        raise AccountConfigError(f"invalid auth, expected one of {expected}")
     email = raw.get("email")
     if not isinstance(email, str) or not email:
         raise AccountConfigError("missing email")

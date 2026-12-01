@@ -75,6 +75,21 @@ class ReadOnlyIMAP4_SSL(TracedIMAP4_SSL):  # noqa: N801 -- mirrors imaplib.IMAP4
     # If it raises, the command is not sent and the connection is not reused.
     before_command: Callable[[imaplib.IMAP4], None] | None = None
 
+    def __init__(
+        self,
+        host: str = "",
+        port: int = 993,
+        ssl_context: ssl.SSLContext | None = None,
+        timeout: float | None = None,
+        *,
+        tracer: Callable[[str], None] | None = None,
+    ):
+        if ssl_context is None:
+            ssl_context = ssl.create_default_context()
+        if ssl_context.verify_mode != ssl.CERT_REQUIRED or not ssl_context.check_hostname:
+            raise ValueError("IMAP requires certificate and hostname verification")
+        super().__init__(host, port, ssl_context=ssl_context, timeout=timeout, tracer=tracer)
+
     def _command(self, name, *args):
         try:
             self._check(name, args)
@@ -183,13 +198,9 @@ class ReadOnlyMailBox(MailBox):
         host: str = "",
         port: int = 993,
         timeout: float = 30,
-        ssl_context=None,
+        ssl_context: ssl.SSLContext | None = None,
         tracer: Callable[[str], None] | None = None,
-        *,
-        verify_tls: bool = False,
     ):
-        if verify_tls:
-            ssl_context = ssl.create_default_context()
         self._tracer = tracer
         super().__init__(host, port=port, timeout=timeout, ssl_context=ssl_context)
 

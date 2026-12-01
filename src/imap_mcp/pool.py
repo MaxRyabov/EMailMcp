@@ -199,7 +199,6 @@ class ConnectionPool:
             account.host,
             port=account.port,
             timeout=min(SOCKET_TIMEOUT, deadline.remaining()),
-            verify_tls=account.auth == "oauth",
         )
         box.client.before_command = deadline
         try:

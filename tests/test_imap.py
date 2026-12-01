@@ -21,7 +21,7 @@ class FakeMailBox:
     instances = []
     messages = []
 
-    def __init__(self, host, port=993, *, verify_tls=False):
+    def __init__(self, host, port=993):
         self.host = host
         self.port = port
         self.login_args = None

@@ -38,7 +38,11 @@ def _parser() -> argparse.ArgumentParser:
     forget.add_argument("--trace", action="store_true", help="print HTTP to stderr")
     verify = sub.add_parser("verify-readonly", help="check the provider's IMAP write restrictions")
     verify.add_argument("account")
-    verify.add_argument("--yes", action="store_true", help="confirm the probes without a prompt")
+    verify.add_argument(
+        "--yes",
+        action="store_true",
+        help="confirm permission and exclusive access to a test or controlled mailbox",
+    )
     verify.add_argument("--trace", action="store_true", help="print redacted IMAP to stderr")
     return parser
 

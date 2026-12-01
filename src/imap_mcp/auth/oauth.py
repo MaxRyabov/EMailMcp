@@ -281,7 +281,7 @@ def trial_login(account: Account, profile: ProviderProfile, token: str, trace: T
     if not profile.permits_imap_endpoint(account.host, account.port):
         raise AuthFailed("неразрешённый IMAP-адрес для OAuth")
     try:
-        box = ReadOnlyMailBox(account.host, port=account.port, tracer=trace, verify_tls=True)
+        box = ReadOnlyMailBox(account.host, port=account.port, tracer=trace)
     except (OSError, imaplib.IMAP4.error) as e:
         raise AuthFailed(
             f"IMAP {account.host}:{account.port} недоступен: {type(e).__name__}"

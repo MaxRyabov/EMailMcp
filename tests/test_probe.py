@@ -24,6 +24,7 @@ class ProbeServer:
     replies: dict[bytes, bytes] = field(default_factory=dict)
     folders: set[bytes] = field(default_factory=lambda: {b"INBOX"})
     permanentflags: bool = True
+    literal_folder_names: bool = False
     seen_uids: bytes = b"10 2 7"
     commands: list[tuple[bytes, bytes]] = field(default_factory=list)
     sockets: list[FakeSocket] = field(default_factory=list)
@@ -55,7 +56,13 @@ class ProbeServer:
                             for folder in sorted(state.folders):
                                 # An unrelated response must never be treated as a leftover.
                                 if name.endswith(b"*") or folder == name:
-                                    self.inbox += b'* LIST () "/" "' + folder + b'"\r\n'
+                                    if state.literal_folder_names:
+                                        self.inbox += b'* LIST () "/" {%d}\r\n%s\r\n' % (
+                                            len(folder),
+                                            folder,
+                                        )
+                                    else:
+                                        self.inbox += b'* LIST () "/" "' + folder + b'"\r\n'
                     if state.interrupt_after == verb:
                         state.interrupt_after = None
                         raise KeyboardInterrupt
@@ -108,6 +115,7 @@ def test_provider_denies_both_probes(probe_server, capsys, select, store_status)
     assert "CREATE " in report and "NO 'rejected'" in report
     assert "SELECT INBOX" in report and select.decode().split()[0] in report
     assert "APPEND, COPY, EXPUNGE, DELETE существующих папок" in report
+    assert "Код 0 описывает ответы на пробы." in report
     if store_status:
         assert "PERMANENTFLAGS: '(\\\\Seen)'" in report
         assert rf"UID STORE 10 +FLAGS.SILENT (\Seen) → {store_status.decode().split()[0]}" in report
@@ -144,10 +152,21 @@ def test_accepted_probes_delete_only_the_new_folder(probe_server, capsys):
     assert pairs[b"UID STORE"].endswith(rb"UID STORE 10 +FLAGS.SILENT (\Seen)")
     output = capsys.readouterr().out
     assert output.index(old.decode()) < output.index("CREATE ")
-    assert "папка прошлого запуска 'INBOX'" not in output
-    assert "Удалите её вручную" in output
+    assert "Найдена пробная папка 'INBOX'" not in output
+    assert "Она может использоваться другой проверкой" in output
+    assert "Удаляйте оставшиеся папки вручную только после завершения всех проверок." in output
     assert "Сервер разрешил: CREATE, UID STORE." in output
     assert all(sock.closed for sock in probe_server.sockets)
+
+
+def test_trace_emits_list_literal_with_one_prefix(probe_server, capsys):
+    probe_server.literal_folder_names = True
+    old = b"imap-mcp-probe-other"
+    probe_server.folders.add(old)
+    probe_server.replies.update({b"CREATE": b"NO rejected", b"SELECT": b"NO rejected"})
+
+    assert verify("--yes", "--trace") == 0
+    assert f"IMAP < '{old.decode()}'" in capsys.readouterr().err.splitlines()
 
 
 @pytest.mark.parametrize("uids", [b"", b"10 0", b"10 4294967296", b"1,2", b"1:*"])
@@ -201,9 +220,12 @@ def test_failed_cleanup_names_the_folder_and_does_not_hide_accepted_write(probe_
 def test_declined_confirmation_precedes_network_and_says_what_would_change(
     probe_server, monkeypatch, capsys
 ):
-    def decline(_):
+    def decline(prompt):
         plan = capsys.readouterr().out
         assert "создать и удалить временную папку" in plan and "прочитанном письме" in plan
+        assert "служебные данные синхронизации" in plan
+        assert "без параллельных проверок" in plan
+        assert "Условия соблюдены и проверка разрешена?" in prompt
         return "n"
 
     monkeypatch.setattr("builtins.input", decline)

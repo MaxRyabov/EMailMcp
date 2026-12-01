@@ -37,7 +37,7 @@ class UnguardedProbeClient(TracedIMAP4_SSL):
         self._emit_trace(f"IMAP < {MASK}" if self._auth_trace_command else data)
         return data
 
-    def run_probe(self, command, *args):
+    def run_probe(self, command: str, *args: str | bytes) -> tuple[str, list[bytes | None]]:
         # imaplib raises for tagged BAD and drops the tagged text for successful
         # SELECT and UID results. Keep the actual reply for classification.
         if command == "SELECT":
@@ -70,7 +70,9 @@ class _ProbeMailbox(BaseMailBox):
             tracer=self.trace,
         )
 
-    def login(self, username, password, initial_folder=None):
+    def login(
+        self, username: str, password: str, initial_folder: str | None = None
+    ) -> _ProbeMailbox:
         if any(c in username or c in password for c in "\r\n\0"):
             raise ProbeError("Недопустимый символ в логине или пароле IMAP.")
         quoted = self.client._quote(password)[1:-1]
@@ -185,7 +187,9 @@ def _write_probes(
     with open_session() as client:
         leftovers = _list_probe_folders(client, f"{PREFIX}*")
         for leftover in leftovers:
-            out(f"Найдена пробная папка прошлого запуска {leftover!r}. Удалите её вручную.")
+            out(f"Найдена пробная папка {leftover!r}. Она может использоваться другой проверкой.")
+        if leftovers:
+            out("Удаляйте оставшиеся папки вручную только после завершения всех проверок.")
         stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
         folder = f"{PREFIX}{stamp}-{secrets.token_hex(12)}"
         if folder in leftovers:
@@ -228,13 +232,15 @@ def _report(out: Callable[[str], None], results: dict[str, str]) -> int:
             "Для этих операций защита в MCP обеспечена кодом."
         )
         return 1
-    if results.get("CREATE") in REFUSALS:
+    if results.get("CREATE") in REFUSALS and (
+        results.get("SELECT") == "NO" or results.get("UID STORE") in REFUSALS
+    ):
         if results.get("SELECT") == "NO":
             out("Сервер отклонил CREATE и SELECT INBOX. Проба UID STORE пропущена.")
-            return 0
-        if results.get("UID STORE") in REFUSALS:
+        else:
             out("Сервер отклонил CREATE и UID STORE.")
-            return 0
+        out("Код 0 описывает ответы на пробы. Причину отказа уточняйте по ответу сервера.")
+        return 0
     out("Проверка неполная.")
     return 2
 
@@ -245,11 +251,15 @@ def verify_readonly(
     out(
         f"Аккаунт {account.key}: проверка попробует создать и удалить временную папку, "
         "а также повторно установить флаг «прочитано» на уже прочитанном письме в INBOX. "
-        "На время проверки используйте тестовый ящик или приостановите другие почтовые клиенты."
+        "SELECT и UID STORE могут повлиять на служебные данные синхронизации. "
+        "Запускайте проверку только с разрешения владельца на тестовом или контролируемом "
+        "ящике без параллельных проверок и сессий, которые могут менять письма или флаги."
     )
     results: dict[str, str] = {}
     try:
-        if not yes and input("Запустить проверку? [y/N] ").strip().lower() not in (
+        if not yes and input(
+            "Условия соблюдены и проверка разрешена? [y/N] "
+        ).strip().lower() not in (
             "y",
             "yes",
             "да",
@@ -266,7 +276,7 @@ def verify_readonly(
         if status.status != "ok":
             raise ProbeError(status.hint or status.status)
 
-        def open_session():
+        def open_session() -> AbstractContextManager[UnguardedProbeClient]:
             return _session(account, credential, trace)
 
         _write_probes(out, open_session, results)
