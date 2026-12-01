@@ -199,13 +199,22 @@ def test_affirmative_confirmation_enables_probe(probe_server, monkeypatch):
     assert b"CREATE" in probe_server.verbs
 
 
+@pytest.mark.parametrize("quote_returns_bytes", [False, True])
 def test_yes_bypasses_confirmation_and_trace_redacts_quoted_password(
-    probe_server, monkeypatch, capsys
+    probe_server, monkeypatch, capsys, quote_returns_bytes
 ):
     def no_prompt(_):
         pytest.fail("--yes must bypass the prompt")
 
     monkeypatch.setattr("builtins.input", no_prompt)
+    if quote_returns_bytes:
+        original_quote = UnguardedProbeClient._quote
+
+        def quote_bytes(client, value):
+            quoted = original_quote(client, value)
+            return quoted.encode() if isinstance(quoted, str) else quoted
+
+        monkeypatch.setattr(UnguardedProbeClient, "_quote", quote_bytes)
     escaped = PASSWORD.replace("\\", "\\\\").replace('"', '\\"')
     probe_server.replies[b"CREATE"] = f"NO {escaped}".encode()
     probe_server.replies[b"SELECT"] = b"NO rejected"

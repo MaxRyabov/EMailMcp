@@ -73,7 +73,9 @@ class _ProbeMailbox(BaseMailBox):
     def login(self, username, password, initial_folder=None):
         if any(c in username or c in password for c in "\r\n\0"):
             raise ProbeError("Недопустимый символ в логине или пароле IMAP.")
-        register(self.client._quote(password)[1:-1])
+        quoted = self.client._quote(password)[1:-1]
+        # imaplib versions differ in whether _quote returns text or wire bytes.
+        register(quoted.decode("utf-8", "replace") if isinstance(quoted, bytes) else quoted)
         return super().login(username, password, initial_folder)
 
 
