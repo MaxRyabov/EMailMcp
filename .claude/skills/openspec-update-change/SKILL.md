@@ -2,10 +2,11 @@
 name: openspec-update-change
 description: Update an OpenSpec change by revising its existing planning artifacts and keeping them coherent with one another. Use when the user wants to revise a change's plan, fold new decisions into it, or reconcile its artifacts after an edit. Also use when the user says "openspec update change" or "opsx update". If the user means the openspec update CLI command, which refreshes generated files, run that command instead. Never edits code.
 license: MIT
-compatibility: Requires openspec CLI.
+compatibility: Requires OpenSpec CLI 2.2.0.
 metadata:
   author: openspec
-  version: "1.0"
+  version: "1.1"
+  upstreamVersion: "2.2.0"
 ---
 
 Revise a change's existing planning artifacts and keep them coherent. Never edit code.
@@ -36,7 +37,7 @@ Revise existing artifacts. If an artifact is missing, identify it and show the n
    - Auto-select if only one active change exists
    - If ambiguous, run `openspec list --json` to get available changes sorted by most recently modified, and ask the user to select one
 
-   When prompting, present the top 3-4 most recently modified changes as options, showing:
+   If there are no active changes, report that and stop. Otherwise, when prompting, present up to four of the most recently modified changes as options, showing:
    - Change name
    - Status (e.g., "0/5 tasks", "complete", "no tasks")
    - How recently it was modified (from `lastModified` field)

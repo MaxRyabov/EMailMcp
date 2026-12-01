@@ -2,10 +2,11 @@
 name: openspec
 description: The starting point for anything OpenSpec. Use when the user asks for OpenSpec work without naming a skill, is unsure how to do something in OpenSpec, asks where a change stands or what to do next, or asks for several OpenSpec steps at once. Also use when the user says "openspec" and no more specific OpenSpec skill fits.
 license: MIT
-compatibility: Requires openspec CLI.
+compatibility: Requires OpenSpec CLI 2.2.0.
 metadata:
   author: openspec
-  version: "1.0"
+  version: "1.1"
+  upstreamVersion: "2.2.0"
   references: "4dc55c469b49"
 ---
 

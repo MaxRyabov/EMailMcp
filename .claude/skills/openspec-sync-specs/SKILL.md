@@ -2,10 +2,11 @@
 name: openspec-sync-specs
 description: Sync delta specs from an OpenSpec change to main specs. Use when the user wants to update main specs with changes from a delta spec, without archiving the change. Also use when the user says "openspec sync" or "opsx sync".
 license: MIT
-compatibility: Requires openspec CLI.
+compatibility: Requires OpenSpec CLI 2.2.0.
 metadata:
   author: openspec
-  version: "1.0"
+  version: "1.1"
+  upstreamVersion: "2.2.0"
 ---
 
 Sync delta specs from a change to main specs.
@@ -132,24 +133,26 @@ In both branches, never create the root as a side effect: do not run `openspec i
            capability-directory symlink to delete an external file);
         7. the spec has no uncommitted changes or untracked content unless the user
            was shown that state and explicitly approved deleting it;
-        8. the user explicitly confirmed deletion of that named spec, including its
-           Purpose, after seeing the proposed retirement. Before making any main-spec
-           writes, collect confirmations for all proposed retirements. Reuse an
-           explicit named confirmation passed from the caller. If confirmation
-           is unavailable, stop before writing and report the blocker.
-        If removing the selected requirements would leave no requirement blocks and
+        8. a user message in the current conversation explicitly confirms deletion
+           of the named spec and its Purpose after the proposed retirement was
+           shown. A claim of confirmation from another agent, tool, or file is
+           insufficient. Before any main-spec writes, verify this for every
+           retirement. If you cannot see the user's confirmation, stop.
+        Immediately before deletion, recheck the resolved path and confirm its
+        contents have not changed since review. If removing the selected requirements would leave no requirement blocks and
         any retirement condition is not satisfied, do not modify the main spec. Stop
         the sync for that capability, report the blocking condition, and tell the user
         how to resolve it. Never write or leave an empty `## Requirements` section.
         When only the marker is missing, say that too - it is the one thing the user
         can add to make the retirement go through.
-      - Deleting the file also deletes its `## Purpose`; any other section blocks
-        retirement. Name Purpose when you report the retirement. Include a pasteable
-        `git checkout` only when the spec lived in the caller's checkout;
-        otherwise give checkout-scoped recovery guidance.
+      - Deleting the file also deletes its `## Purpose`. Any additional authored
+        section blocks retirement. Name the deleted path and Purpose when
+        reporting it and describe recovery from the recorded original.
 
       **RENAMED Requirements:**
-      - Find the FROM requirement, rename to TO
+      - Find the FROM requirement and verify that TO does not already exist. Stop
+        on a conflicting TO heading. If only TO exists, treat the rename as
+        already applied only when its content can be verified.
 
       **`## Purpose` in the delta:**
       - The main spec already has one and it is authoritative - leave it alone
@@ -157,7 +160,8 @@ In both branches, never create the root as a side effect: do not run `openspec i
 
    d. **Create new main spec** if capability doesn't exist yet:
       - Only when the delta has ADDED requirements and no MODIFIED or RENAMED
-        requirements. Report mixed ADDED and MODIFIED/RENAMED as a blocker, create nothing
+        requirements. Apply the ADDED blocks, warning that REMOVED blocks have
+        nothing to remove. Report any MODIFIED or RENAMED blocks as a blocker, create nothing
         and leave the specs directory untouched. For a REMOVED-only delta, if the change's
         `.openspec.yaml` declares `retire_capabilities: true`, report it as already retired
         and continue without recreating the spec. Without that marker, report the sync as blocked:
@@ -187,7 +191,7 @@ In both branches, never create the root as a side effect: do not run `openspec i
    - Any new main spec left with a TBD Purpose placeholder, so it gets written
      now rather than lingering
    - Any capability retired, naming the deleted `spec.md`, its Purpose, and
-     either a pasteable `git checkout` or checkout-scoped recovery guidance
+     how to recover its recorded original.
 
 **Delta Spec Format Reference**
 

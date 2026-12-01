@@ -2,10 +2,11 @@
 name: openspec-explore
 description: Enter OpenSpec explore mode - a thinking partner for exploring ideas, investigating problems, and clarifying requirements in a project that uses OpenSpec. Use when the user wants to think through something before or during an OpenSpec change. Also use when the user says "openspec explore" or "opsx explore".
 license: MIT
-compatibility: Requires openspec CLI.
+compatibility: Requires OpenSpec CLI 2.2.0.
 metadata:
   author: openspec
-  version: "1.0"
+  version: "1.1"
+  upstreamVersion: "2.2.0"
 ---
 
 Enter explore mode. Think deeply. Visualize freely. Follow the conversation wherever it goes.
@@ -178,7 +179,7 @@ If the user mentions a change or you detect one is relevant:
 
 3. **Offer to capture when decisions are made**
 
-   `<capability-path>` is relative to the selected change's `specs/` (for example, `user-auth` or `identity/user-auth`). Require each segment to be lowercase kebab case. Reject absolute paths, empty segments, backslashes, and parent traversal. Resolve links and check that the actual path stays within the selected change's specs before writing.
+   `<capability-path>` is relative to the selected change's `specs/` (for example, `user-auth` or `identity/user-auth`). Require lowercase kebab-case segments. Reject absolute paths, empty segments, backslashes, and parent traversal. Resolve links and verify the canonical specs root is under the selected change and the file is under that specs root.
 
    The table shows the default spec-driven schema's files. For another schema, choose a matching artifact from `artifactPaths` and name it in your offer. Do not create an artifact the schema does not define.
 
