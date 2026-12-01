@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import imaplib
 import re
+import ssl
 from collections.abc import Callable
 from contextlib import suppress
 
@@ -184,7 +185,11 @@ class ReadOnlyMailBox(MailBox):
         timeout: float = 30,
         ssl_context=None,
         tracer: Callable[[str], None] | None = None,
+        *,
+        verify_tls: bool = False,
     ):
+        if verify_tls:
+            ssl_context = ssl.create_default_context()
         self._tracer = tracer
         super().__init__(host, port=port, timeout=timeout, ssl_context=ssl_context)
 

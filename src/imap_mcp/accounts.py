@@ -130,6 +130,11 @@ def _parse(raw: object) -> Account:
         port = int(port or 993)
     except (TypeError, ValueError):
         raise AccountConfigError("invalid port") from None
+    if auth == "oauth" and not profile.permits_imap_endpoint(host, port):
+        raise AccountConfigError(
+            f"OAuth IMAP requires one of {', '.join(profile.imap_hosts)} "
+            f"on port {profile.imap_port}"
+        )
 
     return Account(
         key=key,

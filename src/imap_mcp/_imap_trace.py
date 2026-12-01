@@ -1,9 +1,16 @@
 """IMAP wire tracing shared by the read-only server and CLI probe."""
 
 import imaplib
+import sys
 from collections.abc import Callable
+from contextlib import suppress
 
 from .redact import MASK, redact
+
+# RFC 5530 authentication reply codes without parameters.
+_AUTH_REPLY_CODES = frozenset(
+    {"AUTHENTICATIONFAILED", "AUTHORIZATIONFAILED", "EXPIRED", "PRIVACYREQUIRED", "UNAVAILABLE"}
+)
 
 
 class TracedIMAP4_SSL(imaplib.IMAP4_SSL):  # noqa: N801 -- mirrors imaplib.IMAP4_SSL
@@ -14,13 +21,16 @@ class TracedIMAP4_SSL(imaplib.IMAP4_SSL):  # noqa: N801 -- mirrors imaplib.IMAP4
         self._auth_trace_started = False
         super().__init__(*args, **kwargs)
 
-    def _emit_trace(self, message: str) -> None:
+    def _emit_trace(self, message: str | bytes) -> None:
         if self.tracer:
             try:
-                self.tracer(redact(message))
+                safe = redact(message)
+                self.tracer(f"IMAP < {safe!r}" if isinstance(message, bytes) else safe)
             except Exception:
                 # A failed trace sink must not interrupt a protocol operation.
                 self.tracer = None
+                with suppress(Exception):
+                    print("Трассировка IMAP отключена из-за ошибки вывода.", file=sys.stderr)
 
     def _command(self, name: str, *args):
         command = name.upper()
@@ -53,7 +63,13 @@ class TracedIMAP4_SSL(imaplib.IMAP4_SSL):  # noqa: N801 -- mirrors imaplib.IMAP4
                 if text.startswith("+"):
                     text = f"+ {MASK}" if text[1:].strip() else "+"
                 elif len(parts) >= 2 and parts[1] in {"OK", "NO", "BAD", "BYE", "CAPABILITY"}:
-                    text = " ".join([*parts[:2], MASK] if len(parts) == 3 else parts)
+                    if len(parts) == 3:
+                        code, closing, _ = parts[2].removeprefix("[").partition("]")
+                        tail = MASK
+                        if parts[2].startswith("[") and closing and code in _AUTH_REPLY_CODES:
+                            tail = f"[{code}] {MASK}"
+                        parts[2] = tail
+                    text = " ".join(parts)
                 else:
                     text = MASK
             self._emit_trace(f"IMAP < {text}")

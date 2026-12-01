@@ -136,6 +136,34 @@ def test_oauth_account_gets_provider_defaults(write_config):
 
 
 @pytest.mark.parametrize(
+    ("host", "port", "accepted"),
+    [
+        ("imap.yandex.com", 993, True),
+        ("IMAP.YANDEX.RU", 993, True),
+        ("imap.ya.ru", 993, True),
+        ("imap.yandex.com.example.invalid", 993, False),
+        ("imap.yandex.com", 1993, False),
+    ],
+)
+def test_oauth_account_requires_provider_owned_imap_endpoint(write_config, host, port, accepted):
+    write_config(f"""
+        [[account]]
+        key = "yandex"
+        email = "me@yandex.ru"
+        auth = "oauth"
+        oauth_provider = "yandex"
+        client_id = "abc123"
+        host = "{host}"
+        port = {port}
+    """)
+    if accepted:
+        yandex = accounts.get_account("yandex")
+        assert (yandex.host, yandex.port) == (host, port)
+    else:
+        assert broken(accounts.load())["yandex"].startswith("config-error: OAuth IMAP requires")
+
+
+@pytest.mark.parametrize(
     "entry, error",
     [
         ('auth = "oauth"\nclient_id = "c"', "config-error: missing oauth_provider"),

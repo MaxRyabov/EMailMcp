@@ -196,7 +196,10 @@ class ConnectionPool:
         if deadline.remaining() <= 0:
             raise TimeoutError("deadline exceeded")
         box = ReadOnlyMailBox(
-            account.host, port=account.port, timeout=min(SOCKET_TIMEOUT, deadline.remaining())
+            account.host,
+            port=account.port,
+            timeout=min(SOCKET_TIMEOUT, deadline.remaining()),
+            verify_tls=account.auth == "oauth",
         )
         box.client.before_command = deadline
         try:

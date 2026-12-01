@@ -23,6 +23,7 @@ PASSWORD = r'fake-"password\ending'
 class ProbeServer:
     replies: dict[bytes, bytes] = field(default_factory=dict)
     folders: set[bytes] = field(default_factory=lambda: {b"INBOX"})
+    permanentflags: bool = True
     seen_uids: bytes = b"10 2 7"
     commands: list[tuple[bytes, bytes]] = field(default_factory=list)
     sockets: list[FakeSocket] = field(default_factory=list)
@@ -45,7 +46,9 @@ class ProbeServer:
                         elif verb == b"DELETE":
                             state.folders.remove(name)
                         elif verb == b"SELECT":
-                            self.inbox += b"* 4 EXISTS\r\n* OK [PERMANENTFLAGS (\\Seen)] flags\r\n"
+                            self.inbox += b"* 4 EXISTS\r\n"
+                            if state.permanentflags:
+                                self.inbox += b"* OK [PERMANENTFLAGS (\\Seen)] flags\r\n"
                         elif verb == b"UID SEARCH":
                             self.inbox += b"* SEARCH " + state.seen_uids + b"\r\n"
                         elif verb == b"LIST":
@@ -108,8 +111,18 @@ def test_provider_denies_both_probes(probe_server, capsys, select, store_status)
     if store_status:
         assert "PERMANENTFLAGS: '(\\\\Seen)'" in report
         assert rf"UID STORE 10 +FLAGS.SILENT (\Seen) → {store_status.decode().split()[0]}" in report
+        assert "Сервер отклонил CREATE и UID STORE." in report
     else:
         assert "Не проверено: UID STORE," in report
+        assert "Сервер отклонил CREATE и SELECT INBOX. Проба UID STORE пропущена." in report
+
+
+def test_missing_permanentflags_does_not_prevent_store_probe(probe_server, capsys):
+    probe_server.permanentflags = False
+    probe_server.replies.update({b"CREATE": b"NO rejected", b"UID STORE": b"NO rejected"})
+    assert verify("--yes") == 0
+    assert b"UID STORE" in probe_server.verbs
+    assert "PERMANENTFLAGS: сервер не сообщил" in capsys.readouterr().out
 
 
 def test_accepted_probes_delete_only_the_new_folder(probe_server, capsys):

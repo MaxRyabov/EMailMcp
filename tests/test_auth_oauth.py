@@ -10,7 +10,9 @@ import base64
 import dataclasses
 import datetime as dt
 import re
+import ssl
 import time
+import urllib.parse
 from types import SimpleNamespace
 
 import keyring
@@ -22,7 +24,8 @@ from keyring.backends import fail
 from imap_mcp import accounts, imap
 from imap_mcp.auth import CredentialUnavailable, http, oauth, store
 from imap_mcp.auth.profiles import PROVIDERS, YANDEX
-from imap_mcp.guard import ReadOnlyMailBox
+from imap_mcp.guard import ReadOnlyIMAP4_SSL, ReadOnlyMailBox
+from imap_mcp.pool import ConnectionPool
 
 DEVICE_CODE_RESPONSE = {
     "device_code": "4c57a2e0b5e74d2f9d3b8f1a2c3d4e5f",
@@ -314,6 +317,65 @@ def test_trace_shows_http_and_imap_without_secrets(account, opener, sockets):
         xoauth2.decode(),
     ):
         assert secret not in joined
+
+
+def test_trace_masks_device_code_after_form_encoding(account, opener):
+    code = "device+code/with=reserved chars"
+    response = {**DEVICE_CODE_RESPONSE, "device_code": code}
+    opener.script[YANDEX.device_code_url] = [reply(200, response)]
+    opener.script[YANDEX.token_url] = [reply(200, TOKEN_RESPONSE)]
+    clock = Clock()
+    lines = []
+
+    device = oauth.request_device_code(YANDEX, account, lines.append)
+    oauth.poll_token(
+        YANDEX, account, None, device, trace=lines.append, sleep=clock.sleep, clock=clock
+    )
+
+    assert opener.fields(YANDEX.token_url)[0]["code"] == code
+    assert any("grant_type=device_code&code=***" in line for line in lines)
+    joined = "\n".join(lines)
+    assert code not in joined
+    assert urllib.parse.quote_plus(code) not in joined
+
+
+def test_oauth_trial_and_read_connections_verify_tls(account, opener, sockets, monkeypatch):
+    open_fake_socket = ReadOnlyIMAP4_SSL._create_socket
+    verification = []
+
+    def create_socket(client, timeout):
+        context = client.ssl_context
+        verification.append((context.verify_mode, context.check_hostname))
+        return open_fake_socket(client, timeout)
+
+    monkeypatch.setattr(ReadOnlyIMAP4_SSL, "_create_socket", create_socket)
+    monkeypatch.setattr(
+        FakeSocket,
+        "settimeout",
+        lambda sock, timeout: setattr(sock, "timeout", timeout),
+        raising=False,
+    )
+    authorize(account, opener, reply(200, TOKEN_RESPONSE))
+    with imap.open_box(account):
+        pass
+    pool = ConnectionPool(janitor=False)
+    try:
+        pool.run(account, lambda box: None)
+    finally:
+        pool.close_all()
+    assert verification == [(ssl.CERT_REQUIRED, True)] * 3
+
+
+def test_oauth_login_refuses_a_mailbox_at_another_host(account, sockets):
+    store_tokens(1)
+    box = ReadOnlyMailBox("mail.example.invalid")
+    try:
+        with pytest.raises(CredentialUnavailable, match="неразрешённый IMAP-адрес") as error:
+            oauth.OAuthCredential(account).login(box)
+        assert error.value.status == "config-error"
+        assert b"AUTHENTICATE" not in verbs(sockets[-1])
+    finally:
+        box.logout()
 
 
 # --- XOAUTH2 in one line (3.9) ------------------------------------------------------

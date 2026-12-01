@@ -44,13 +44,13 @@ def test_trace_hides_auth_payload_and_server_echo(sockets, monkeypatch, inline):
 
 
 @pytest.mark.parametrize("prefix", ["IMAP < ", "IMAP > "])
-def test_failing_tracer_does_not_interrupt_protocol(sockets, prefix):
+def test_failing_tracer_does_not_interrupt_protocol(sockets, prefix, capsys):
     failures = []
 
     def trace(message):
         if message.startswith(prefix):
             failures.append(message)
-            raise OSError("trace sink is closed")
+            raise OSError("unredacted private details")
 
     box = ReadOnlyMailBox("example.invalid", tracer=trace)
     box.login("example-user", "example-password", initial_folder=None)
@@ -60,3 +60,21 @@ def test_failing_tracer_does_not_interrupt_protocol(sockets, prefix):
     assert verbs(sockets[-1]) == [b"LOGIN", b"EXAMINE", b"LOGOUT"]
     assert sockets[-1].closed
     assert len(failures) == 1
+    assert capsys.readouterr().err == "Трассировка IMAP отключена из-за ошибки вывода.\n"
+
+
+@pytest.mark.parametrize("code", [b"AUTHENTICATIONFAILED", b"UNRECOGNIZED-CODE"])
+def test_trace_only_keeps_recognized_auth_reply_code(sockets, monkeypatch, code):
+    def finish_auth(sock, tag):
+        sock.inbox += tag + b" NO [" + code + b"] reply containing private data\r\n"
+
+    monkeypatch.setattr(FakeSocket, "_finish_auth", finish_auth)
+    lines = []
+    box = ReadOnlyMailBox("example.invalid", tracer=lines.append)
+    try:
+        assert box.client._simple_command("AUTHENTICATE", "PLAIN", b"payload")[0] == "NO"
+        suffix = "NO [AUTHENTICATIONFAILED] ***" if code == b"AUTHENTICATIONFAILED" else "NO ***"
+        assert lines[-1].endswith(suffix)
+        assert "reply containing private data" not in "\n".join(lines)
+    finally:
+        box.client.logout()

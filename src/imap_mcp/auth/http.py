@@ -10,12 +10,15 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from http.client import HTTPException
 
-from ..redact import redact
+from ..redact import MASK, redact
 
 TIMEOUT = 15
+_SECRET_FIELDS = frozenset(
+    {"access_token", "refresh_token", "client_secret", "device_code", "password"}
+)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -55,7 +58,13 @@ def _json(body: bytes) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def post_form(url: str, fields: dict[str, str], trace: Callable[[str], None] | None = None) -> dict:
+def post_form(
+    url: str,
+    fields: dict[str, str],
+    trace: Callable[[str], None] | None = None,
+    *,
+    secret_fields: Collection[str] = (),
+) -> dict:
     """POST url-encoded `fields` and return the JSON object of a 2xx answer."""
     parts = urllib.parse.urlsplit(url)
     if parts.scheme != "https":  # the body carries client_secret, codes and tokens
@@ -69,7 +78,12 @@ def post_form(url: str, fields: dict[str, str], trace: Callable[[str], None] | N
         method="POST",
     )
     if trace:
-        trace(redact(f"HTTP > POST {url} {body.decode('ascii')}"))
+        # Mask named form fields before quoting so encoded secret values cannot leak.
+        visible = {
+            key: MASK if key in _SECRET_FIELDS or key in secret_fields else value
+            for key, value in fields.items()
+        }
+        trace(redact(f"HTTP > POST {url} {urllib.parse.urlencode(visible, safe='*')}"))
     try:
         with opener.open(request, timeout=TIMEOUT) as resp:
             status, payload = resp.status, resp.read()

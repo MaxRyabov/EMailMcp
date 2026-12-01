@@ -34,8 +34,7 @@ class UnguardedProbeClient(TracedIMAP4_SSL):
 
     def read(self, size: int) -> bytes:
         data = super().read(size)
-        if self.tracer:
-            self._emit_trace(f"IMAP < {MASK if self._auth_trace_command else repr(redact(data))}")
+        self._emit_trace(f"IMAP < {MASK}" if self._auth_trace_command else data)
         return data
 
     def run_probe(self, command, *args):
@@ -229,11 +228,13 @@ def _report(out: Callable[[str], None], results: dict[str, str]) -> int:
             "Для этих операций защита в MCP обеспечена кодом."
         )
         return 1
-    if results.get("CREATE") in REFUSALS and (
-        results.get("SELECT") == "NO" or results.get("UID STORE") in REFUSALS
-    ):
-        out("Провайдер отклонил обе пробы.")
-        return 0
+    if results.get("CREATE") in REFUSALS:
+        if results.get("SELECT") == "NO":
+            out("Сервер отклонил CREATE и SELECT INBOX. Проба UID STORE пропущена.")
+            return 0
+        if results.get("UID STORE") in REFUSALS:
+            out("Сервер отклонил CREATE и UID STORE.")
+            return 0
     out("Проверка неполная.")
     return 2
 
@@ -243,7 +244,8 @@ def verify_readonly(
 ) -> int:
     out(
         f"Аккаунт {account.key}: проверка попробует создать и удалить временную папку, "
-        "а также повторно установить флаг «прочитано» на уже прочитанном письме в INBOX."
+        "а также повторно установить флаг «прочитано» на уже прочитанном письме в INBOX. "
+        "На время проверки используйте тестовый ящик или приостановите другие почтовые клиенты."
     )
     results: dict[str, str] = {}
     try:

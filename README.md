@@ -13,7 +13,10 @@ and permits only fetches that preserve message flags. The six MCP tools list,
 search, and read mail and extract text from supported attachments.
 
 **Credentials outside the account file.** Password accounts read their
-password from the environment. Yandex OAuth tokens use the system credential store.
+password from the environment. Yandex OAuth tokens use the configured Python
+keyring backend. Use a protected system backend such as Windows Credential
+Locker, macOS Keychain, or Secret Service on Linux. A headless Linux session
+needs access to a credential service. [Keyring backend setup](https://keyring.readthedocs.io/en/latest/)
 
 ## Why IMAP
 
@@ -25,12 +28,14 @@ covers multiple providers with the same read-only code path.
 
 Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 
-```sh
+```bash
 git clone https://github.com/MaxRyabov/EMailMcp
 cd EMailMcp
 cp accounts.example.toml accounts.toml
 $EDITOR accounts.toml           # add your accounts
-export PERSONAL_IMAP_PASSWORD='...'
+read -rs -p 'IMAP app password: ' PERSONAL_IMAP_PASSWORD
+printf '\n'
+export PERSONAL_IMAP_PASSWORD
 uv run imap-mcp                 # starts the MCP server on stdio
 ```
 
@@ -62,6 +67,9 @@ For personal Yandex Mail and Yandex 360, set `auth = "oauth"` and
 `oauth_provider = "yandex"`. Register an app with the single scope
 `mail:imap_ro`, enable IMAP with OAuth in Mail, and enter the app's ClientID
 in the account config. The provider defaults to `imap.yandex.com:993`.
+OAuth accepts only the documented Yandex IMAP hosts `imap.yandex.com`,
+`imap.yandex.ru`, and `imap.ya.ru` on port 993, with TLS certificate and
+hostname verification. [Yandex IMAP settings](https://yandex.ru/support/yandex-360/customers/mail/ru/mail-clients/mail-clients-troubleshooting)
 Run `uv run imap-mcp auth yandex` to authorize and `uv run imap-mcp status`
 to verify login. `status --offline` checks the stored credential and expiration
 without connecting. Reauthorize manually when the token is about to expire
@@ -70,7 +78,7 @@ or the account reports `reauth-required`.
 
 ### Provider cheat sheet
 
-| Provider | Host | Password |
+| Provider | Host | Authentication |
 |----------|------|----------|
 | Gmail / Google Workspace | `imap.gmail.com` | [App password](https://myaccount.google.com/apppasswords) (requires 2FA; the spaces Google shows are stripped automatically) |
 | Fastmail | `imap.fastmail.com` | [App password](https://www.fastmail.help/hc/en-us/articles/360058752854) |
@@ -85,15 +93,11 @@ All standard providers use port 993 (implicit TLS), the default.
 ### Passwords
 
 Each account's `password_env` names an environment variable that must be set
-when the server runs. Any of these work:
+when the server runs. Use the hidden prompt from Quickstart or inject the
+variable from a secret manager. For example, put 1Password references in an env file and wrap the
+command:
 
 ```sh
-# plain export in the shell that launches your MCP client
-export PERSONAL_IMAP_PASSWORD='...'
-
-# direnv, sops, pass, whatever you already use
-
-# 1Password: put op:// references in an env file and wrap the command
 op run --env-file=op.env -- uv run imap-mcp
 ```
 
@@ -216,12 +220,16 @@ if cleanup fails. A separate client runs the probes, outside the MCP server.
 Exit code 0 means the provider denied `CREATE` and either denied `UID STORE`
 or returned `NO` on `SELECT INBOX`. In the latter case the command reports
 `UID STORE` as untested because the provider prevented selecting the folder.
+These replies describe what happened during the probe and can have causes
+other than OAuth permissions. Use a test mailbox or pause other mail clients
+so they cannot change the flag between the search and the probe.
 Code 1 names the operations the provider answered with a tagged `OK`. For those
 operations, the MCP command guard supplies the read-only protection.
 Code 2 means the check was incomplete. The probe leaves
 `APPEND`, `COPY`, `EXPUNGE`, and deletion of existing folders untested.
 
-Treat message contents and attachment text as untrusted. HTML cleanup removes
+Treat message contents and attachment text as untrusted. Tool descriptions
+tell the model to treat them as data from third parties. HTML cleanup removes
 some hidden content, but techniques like white text on a white background can
 survive conversion. Content can still mislead the model and distort summaries.
 Attachment extraction returns bounded text and can omit pages or return empty

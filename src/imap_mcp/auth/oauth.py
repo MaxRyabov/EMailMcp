@@ -120,6 +120,8 @@ class OAuthCredential:
             return OfflineStatus("no-credential", hint=str(e))
 
     def login(self, box: BaseMailBox) -> None:
+        if not self.profile.permits_imap_endpoint(box.client.host, box.client.port):
+            raise CredentialUnavailable("config-error", "неразрешённый IMAP-адрес для OAuth")
         # Read on every login: a token from a fresh `imap-mcp auth` applies without a restart.
         try:
             tokens = store.load_tokens(self.account.key)
@@ -242,7 +244,9 @@ def poll_token(
         if clock() >= deadline:
             raise AuthFailed("код истёк, запустите `imap-mcp auth` заново")
         try:
-            return http.post_form(profile.token_url, fields, trace)
+            return http.post_form(
+                profile.token_url, fields, trace, secret_fields=(profile.device_code_param,)
+            )
         except http.ProviderError as e:
             if e.code not in profile.pending_errors:
                 raise _fatal(profile, e) from None
@@ -274,8 +278,10 @@ def tokens_from_response(profile: ProviderProfile, resp: dict, now: float) -> st
 
 def trial_login(account: Account, profile: ProviderProfile, token: str, trace: Trace) -> None:
     """Log in with the new token and log out; raises AuthFailed with likely causes."""
+    if not profile.permits_imap_endpoint(account.host, account.port):
+        raise AuthFailed("неразрешённый IMAP-адрес для OAuth")
     try:
-        box = ReadOnlyMailBox(account.host, port=account.port, tracer=trace)
+        box = ReadOnlyMailBox(account.host, port=account.port, tracer=trace, verify_tls=True)
     except (OSError, imaplib.IMAP4.error) as e:
         raise AuthFailed(
             f"IMAP {account.host}:{account.port} недоступен: {type(e).__name__}"
