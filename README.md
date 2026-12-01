@@ -8,28 +8,26 @@ and read across every one of them in a single call. Ask "what's unread across
 all my accounts?" or "find the invoice from Hetzner" and get answers that span
 providers, not one inbox at a time.
 
-**Strictly read-only.** No send, no delete, no flag changes, no folder moves.
-Every fetch uses `BODY.PEEK`, so reading a message never marks it as read.
-Your mailboxes look exactly the same after a session as before it.
+**Read-only MCP server.** The IMAP command guard opens folders with `EXAMINE`
+and permits only fetches that preserve message flags. The six MCP tools list,
+search, and read mail and extract text from supported attachments.
 
-**No secrets on disk.** The config file names an environment variable per
-account; passwords only ever exist in the server process environment. Bring
-your own secret manager, or just export a variable.
+**Credentials outside the account file.** Password accounts read their
+password from the environment. Yandex OAuth tokens use the system credential store.
 
 ## Why IMAP
 
 Assistant mail integrations usually connect one Gmail or one Outlook account.
 IMAP is the protocol nearly every provider already speaks, so one small server
-covers your whole mail footprint with a single read-only code path, no OAuth
-apps to register, and nothing granted write access.
+covers multiple providers with the same read-only code path.
 
 ## Quickstart
 
 Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 
 ```sh
-git clone https://github.com/LeeFlannery/imap-mcp
-cd imap-mcp
+git clone https://github.com/MaxRyabov/EMailMcp
+cd EMailMcp
 cp accounts.example.toml accounts.toml
 $EDITOR accounts.toml           # add your accounts
 export PERSONAL_IMAP_PASSWORD='...'
@@ -58,6 +56,18 @@ Add one `[[account]]` block per mailbox. `enabled = false` keeps an account
 listed but never logs into it. Set `IMAP_MCP_ACCOUNTS=/path/to/accounts.toml`
 to keep the config outside the repo.
 
+### Yandex OAuth
+
+For personal Yandex Mail and Yandex 360, set `auth = "oauth"` and
+`oauth_provider = "yandex"`. Register an app with the single scope
+`mail:imap_ro`, enable IMAP with OAuth in Mail, and enter the app's ClientID
+in the account config. The provider defaults to `imap.yandex.com:993`.
+Run `uv run imap-mcp auth yandex` to authorize and `uv run imap-mcp status`
+to verify login. `status --offline` checks the stored credential and expiration
+without connecting. Reauthorize manually when the token is about to expire
+or the account reports `reauth-required`.
+[Yandex setup and troubleshooting in Russian](docs/yandex-setup.ru.md)
+
 ### Provider cheat sheet
 
 | Provider | Host | Password |
@@ -67,7 +77,8 @@ to keep the config outside the repo.
 | iCloud | `imap.mail.me.com` | [App-specific password](https://support.apple.com/102654) |
 | Yahoo | `imap.mail.yahoo.com` | [App password](https://help.yahoo.com/kb/SLN15241.html) |
 | Migadu | `imap.migadu.com` | Mailbox password |
-| Outlook.com / Microsoft 365 | not supported | Microsoft has retired IMAP basic auth; OAuth is not implemented here |
+| Yandex Mail / Yandex 360 | `imap.yandex.com` | [Yandex OAuth](#yandex-oauth) |
+| Outlook.com / Microsoft 365 | not supported | Microsoft IMAP OAuth is outside the supported provider profiles |
 
 All standard providers use port 993 (implicit TLS), the default.
 
@@ -89,6 +100,10 @@ op run --env-file=op.env -- uv run imap-mcp
 ## Register with an MCP client
 
 ### Claude Code
+
+For a dedicated mail workspace in VS Code, copy the
+[Claude Code workspace template](examples/claude-mail-workspace) and follow
+the [setup instructions](docs/yandex-setup.ru.md).
 
 ```sh
 claude mcp add imap -- uv run --directory /path/to/imap-mcp imap-mcp
@@ -186,8 +201,29 @@ The last two downloaded
 messages stay in memory for 5 minutes (not those over 25 MB), so reading several
 attachments of one message downloads it once.
 
-Dates are ISO; `since` is `YYYY-MM-DD`. Message content is written by third
-parties and is data, not instructions; the tool descriptions say so to the model.
+Dates use ISO format. Pass `since` as `YYYY-MM-DD`.
+
+## Read-only guarantees
+
+The MCP server enforces read-only access in code for both password and OAuth
+accounts. Yandex documents `mail:imap_ro` as the scope for reading mail.
+To measure the provider's enforcement on a particular mailbox, the owner can
+run `uv run imap-mcp verify-readonly yandex --trace` separately. After confirmation,
+it tries to create a uniquely named folder and to set `\Seen` on an already-read
+message. It attempts to remove the temporary folder on exit and reports the name
+if cleanup fails. A separate client runs the probes, outside the MCP server.
+
+Exit code 0 means the provider denied both tested operations, including cases
+where it denies `SELECT INBOX` before the flag probe. Code 1 names the operations
+the provider answered with a tagged `OK`. For those operations, the MCP command
+guard supplies the read-only protection. Code 2 means the check was incomplete. The probe leaves
+`APPEND`, `COPY`, `EXPUNGE`, and deletion of existing folders untested.
+
+Treat message contents and attachment text as untrusted. HTML cleanup removes
+some hidden content, but techniques like white text on a white background can
+survive conversion. Content can still mislead the model and distort summaries.
+Attachment extraction returns bounded text and can omit pages or return empty
+text for a scan.
 
 ## Troubleshooting
 

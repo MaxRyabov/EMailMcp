@@ -1,0 +1,270 @@
+"""Operator-only checks of the IMAP provider's own write restrictions."""
+
+from __future__ import annotations
+
+import datetime as dt
+import imaplib
+import re
+import secrets
+import ssl
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager, suppress
+
+from imap_tools import BaseMailBox
+from imap_tools.errors import ImapToolsError
+
+from ._imap_trace import TracedIMAP4_SSL
+from .accounts import Account
+from .auth import CredentialProvider, CredentialUnavailable, credential_for
+from .redact import redact, register
+
+PREFIX = "imap-mcp-probe-"
+REFUSALS = {"NO", "BAD"}
+_LIST_ITEM = re.compile(rb'\([^)]*\) (?:NIL|"(?:[^"\\]|\\.)*") (.+)', re.IGNORECASE)
+_UID = re.compile(rb"[1-9][0-9]{0,9}")
+
+
+class ProbeError(Exception):
+    """A missing or unusable probe result."""
+
+
+class UnguardedProbeClient(TracedIMAP4_SSL):
+    """Use only the provider's command restrictions, outside the MCP server."""
+
+    def read(self, size):
+        data = super().read(size)
+        if self.tracer:
+            self.tracer(f"IMAP < {redact(data)!r}")
+        return data
+
+    def run_probe(self, command, *args):
+        # imaplib raises for tagged BAD and drops the tagged text for successful
+        # SELECT and UID results. Keep the actual reply for classification.
+        if command == "SELECT":
+            self.untagged_responses.clear()
+        tag = self._command(command, *args)
+        status, data = self._get_tagged_response(tag)
+        self._check_bye()
+        if status not in {"OK", *REFUSALS}:
+            raise ProbeError(f"Неожиданный ответ на {command}: {status}")
+        if command == "SELECT" and status == "OK":
+            self.state = "SELECTED"
+            # A server may downgrade SELECT to READ-ONLY. Do not let imaplib's
+            # local veto stand in for the provider's actual tagged STORE reply.
+            self.is_readonly = True
+        return status, data
+
+
+class _ProbeMailbox(BaseMailBox):
+    def __init__(self, account: Account, trace: Callable[[str], None] | None):
+        self.account = account
+        self.trace = trace
+        super().__init__()
+
+    def _get_mailbox_client(self) -> UnguardedProbeClient:
+        return UnguardedProbeClient(
+            self.account.host,
+            self.account.port,
+            timeout=30,
+            ssl_context=ssl.create_default_context(),
+            tracer=self.trace,
+        )
+
+    def login(self, username, password, initial_folder=None):
+        if any(c in username or c in password for c in "\r\n\0"):
+            raise ProbeError("Недопустимый символ в логине или пароле IMAP.")
+        register(self.client._quote(password)[1:-1])
+        return super().login(username, password, initial_folder)
+
+
+_ERRORS = (OSError, imaplib.IMAP4.error, ImapToolsError, CredentialUnavailable, ProbeError)
+type OpenSession = Callable[[], AbstractContextManager[UnguardedProbeClient]]
+
+
+@contextmanager
+def _session(
+    account: Account, credential: CredentialProvider, trace: Callable[[str], None] | None
+) -> Iterator[UnguardedProbeClient]:
+    box = _ProbeMailbox(account, trace)
+    client = box.client
+    try:
+        credential.login(box)
+        yield client
+    except BaseException:
+        with suppress(Exception):
+            client.shutdown()
+        raise
+    else:
+        try:
+            client.logout()
+        except (OSError, imaplib.IMAP4.error):
+            with suppress(Exception):
+                client.shutdown()
+
+
+def _list_probe_folders(client: UnguardedProbeClient, pattern: str) -> list[str]:
+    status, data = client.list('""', pattern)
+    if status != "OK":
+        raise ProbeError(f"LIST {pattern}: {status} {_response_text(data)}")
+    names = []
+    for row in data:
+        if row in (None, b""):
+            continue
+        if isinstance(row, tuple):
+            name = row[1]  # mailbox name sent as a literal
+        elif match := _LIST_ITEM.fullmatch(row):
+            name = match[1].removeprefix(b'"').removesuffix(b'"')
+        else:
+            raise ProbeError("Не удалось разобрать ответ LIST.")
+        if name.startswith(PREFIX.encode("ascii")):
+            names.append(name.decode("ascii", "backslashreplace"))
+    return names
+
+
+def _newest_seen(client: UnguardedProbeClient) -> bytes | None:
+    status, data = client.uid("SEARCH", "SEEN")
+    if status != "OK":
+        raise ProbeError(f"UID SEARCH SEEN: {status} {_response_text(data)}")
+    uids = [uid for row in data if row is not None for uid in row.split()]
+    if any(not _UID.fullmatch(uid) or int(uid) > 2**32 - 1 for uid in uids):
+        raise ProbeError("UID SEARCH SEEN вернул некорректный UID.")
+    return max(uids, key=int, default=None)
+
+
+def _response_text(data: list[bytes | None]) -> str:
+    return ", ".join(repr(redact(item)) for item in data if item is not None)
+
+
+def _print_reply(out: Callable[[str], None], command: str, status: str, data) -> None:
+    out(f"{command} → {status} {_response_text(data)}".rstrip())
+
+
+def _delete_folder(client: UnguardedProbeClient, folder: str, out: Callable[[str], None]) -> None:
+    status, data = client.run_probe("DELETE", folder)
+    _print_reply(out, f"DELETE {folder}", status, data)
+    if status != "OK":
+        raise ProbeError("Сервер отклонил удаление пробной папки.")
+
+
+def _rollback(
+    open_session: OpenSession,
+    client: UnguardedProbeClient,
+    folder: str,
+    create_status: str | None,
+    session_usable: bool,
+    out: Callable[[str], None],
+) -> None:
+    if create_status in REFUSALS:
+        return
+    try:
+        if session_usable:
+            try:
+                _delete_folder(client, folder, out)
+                return
+            except (OSError, imaplib.IMAP4.abort, KeyboardInterrupt):
+                # The DELETE may or may not have reached the server.
+                pass
+        with suppress(Exception):
+            client.shutdown()
+        with open_session() as fresh:
+            if folder in _list_probe_folders(fresh, folder):
+                _delete_folder(fresh, folder, out)
+            else:
+                out(f"После переподключения папка {folder} не найдена.")
+    except (*_ERRORS, KeyboardInterrupt) as e:
+        out(f"Проверьте и удалите пробную папку {folder} вручную: {redact(e)}")
+
+
+def _write_probes(
+    out: Callable[[str], None], open_session: OpenSession, results: dict[str, str]
+) -> None:
+    with open_session() as client:
+        leftovers = _list_probe_folders(client, f"{PREFIX}*")
+        for folder in leftovers:
+            out(f"Найдена пробная папка прошлого запуска {folder!r}. Удалите её вручную.")
+        stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
+        folder = f"{PREFIX}{stamp}-{secrets.token_hex(12)}"
+        if folder in leftovers:
+            raise ProbeError("Сгенерированное имя уже занято. Запустите проверку снова.")
+        session_usable = False
+        try:
+            status, data = client.run_probe("CREATE", folder)
+            results["CREATE"] = status
+            _print_reply(out, f"CREATE {folder}", status, data)
+
+            status, data = client.run_probe("SELECT", "INBOX")
+            results["SELECT"] = status
+            _print_reply(out, "SELECT INBOX", status, data)
+            if status == "OK":
+                _, data = client.response("PERMANENTFLAGS")
+                out(f"PERMANENTFLAGS: {_response_text(data) or 'сервер не сообщил'}")
+                uid = _newest_seen(client)
+                if uid is None:
+                    out("Нет прочитанного письма для безопасной пробы.")
+                else:
+                    flags = r"(\Seen)"
+                    status, data = client.run_probe("UID", "STORE", uid, "+FLAGS.SILENT", flags)
+                    results["UID STORE"] = status
+                    command = f"UID STORE {uid.decode()} +FLAGS.SILENT {flags}"
+                    _print_reply(out, command, status, data)
+            session_usable = True
+        finally:
+            _rollback(open_session, client, folder, results.get("CREATE"), session_usable, out)
+
+
+def _report(out: Callable[[str], None], results: dict[str, str]) -> int:
+    checked = ", ".join(results) or "нет"
+    unchecked = ["APPEND", "COPY", "EXPUNGE", "DELETE существующих папок"]
+    unchecked[:0] = [op for op in ("CREATE", "SELECT", "UID STORE") if op not in results]
+    out(f"Проверено: {checked}. Не проверено: {', '.join(unchecked)}.")
+    accepted = [op for op in ("CREATE", "UID STORE") if results.get(op) == "OK"]
+    if accepted:
+        out(
+            f"Сервер разрешил: {', '.join(accepted)}. "
+            "Для этих операций защита в MCP обеспечена кодом."
+        )
+        return 1
+    if results.get("CREATE") in REFUSALS and (
+        results.get("SELECT") == "NO" or results.get("UID STORE") in REFUSALS
+    ):
+        out("Провайдер отклонил обе пробы.")
+        return 0
+    out("Проверка неполная.")
+    return 2
+
+
+def verify_readonly(
+    account: Account, *, yes: bool, out: Callable[[str], None], trace: Callable[[str], None] | None
+) -> int:
+    out(
+        f"Аккаунт {account.key}: проверка попробует создать и удалить временную папку, "
+        "а также повторно установить флаг «прочитано» на уже прочитанном письме в INBOX."
+    )
+    results: dict[str, str] = {}
+    try:
+        if not yes and input("Запустить проверку? [y/N] ").strip().lower() not in (
+            "y",
+            "yes",
+            "да",
+        ):
+            out("Проверка отменена.")
+            return _report(out, results)
+    except (EOFError, KeyboardInterrupt):
+        out("Проверка отменена.")
+        return _report(out, results)
+
+    credential = credential_for(account)
+    try:
+        status = credential.offline_status()
+        if status.status != "ok":
+            raise ProbeError(status.hint or status.status)
+
+        def open_session():
+            return _session(account, credential, trace)
+
+        _write_probes(out, open_session, results)
+    except KeyboardInterrupt:
+        out("Проверка прервана.")
+    except _ERRORS as e:
+        out(f"Ошибка проверки: {type(e).__name__}: {redact(e)}")
+    return _report(out, results)

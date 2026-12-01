@@ -1,0 +1,51 @@
+{
+  "permissions": {
+    "defaultMode": "dontAsk",
+    "allow": ["mcp__imap-mcp__*"],
+    "deny": [
+      "Bash",
+      "PowerShell",
+      "WebFetch",
+      "WebSearch",
+      "Read",
+      "Glob",
+      "Grep",
+      "ToolSearch",
+      "Write",
+      "Edit",
+      "NotebookEdit",
+      "Agent",
+      "mcp__claude-in-chrome",
+      "mcp__claude-vscode",
+      "mcp__ide"
+    ]
+  },
+  "enableAllProjectMcpServers": false,
+  "enabledMcpjsonServers": ["imap-mcp"],
+  "disableClaudeAiConnectors": true,
+  "hooks": {
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv",
+            "args": [
+              "run",
+              "--no-config",
+              "--offline",
+              "--no-project",
+              "--python",
+              "3.12",
+              "python",
+              "-I",
+              "${CLAUDE_PROJECT_DIR}/.claude/mail-tools-only.py"
+            ],
+            "timeout": 10,
+            "onFailure": "block"
+          }
+        ]
+      }
+    ]
+  }
+}

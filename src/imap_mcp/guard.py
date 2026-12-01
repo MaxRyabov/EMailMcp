@@ -19,7 +19,7 @@ from contextlib import suppress
 
 from imap_tools import MailBox
 
-from .redact import redact
+from ._imap_trace import TracedIMAP4_SSL
 
 # Commands allowed regardless of the selected folder.
 _SESSION_COMMANDS = frozenset(
@@ -65,7 +65,7 @@ class ReadOnlyViolation(Exception):
         self.reason = reason
 
 
-class ReadOnlyIMAP4_SSL(imaplib.IMAP4_SSL):  # noqa: N801 -- mirrors imaplib.IMAP4_SSL
+class ReadOnlyIMAP4_SSL(TracedIMAP4_SSL):  # noqa: N801 -- mirrors imaplib.IMAP4_SSL
     """IMAP4_SSL that only lets read-only commands reach the socket."""
 
     # Class defaults: _command runs from IMAP4.__init__ before instance attrs exist.
@@ -73,24 +73,6 @@ class ReadOnlyIMAP4_SSL(imaplib.IMAP4_SSL):  # noqa: N801 -- mirrors imaplib.IMA
     # Called with the client before each permitted command (the pool's deadline, D13).
     # If it raises, the command is not sent and the connection is not reused.
     before_command: Callable[[imaplib.IMAP4], None] | None = None
-
-    def __init__(self, *args, tracer: Callable[[str], None] | None = None, **kwargs):
-        # Set before super().__init__, which already reads the greeting.
-        self.tracer = tracer
-        super().__init__(*args, **kwargs)
-
-    # --trace: the IMAP exchange as it is on the wire, secrets redacted.
-    def send(self, data):
-        if self.tracer:
-            text = bytes(data).decode("utf-8", "replace").rstrip("\r\n")
-            self.tracer(redact(f"IMAP > {text}"))
-        return super().send(data)
-
-    def _get_line(self):
-        line = super()._get_line()
-        if self.tracer:
-            self.tracer(redact(f"IMAP < {line.decode('utf-8', 'replace')}"))
-        return line
 
     def _command(self, name, *args):
         try:

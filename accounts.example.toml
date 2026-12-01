@@ -30,7 +30,7 @@ password_env = "GMAIL_APP_PASSWORD"
 enabled = false
 
 # Yandex Mail (personal or Yandex 360) over OAuth with the read-only scope
-# mail:imap_ro: the provider itself refuses any change to the mailbox.
+# mail:imap_ro. To check the provider's enforcement, see verify-readonly in the README.
 # 1. Register an app at https://oauth.yandex.ru with the single right
 #    "Read access to mail in the mailbox" and paste its ClientID below.
 # 2. In Mail settings enable "IMAP with OAuth tokens" (All settings -> Email clients).

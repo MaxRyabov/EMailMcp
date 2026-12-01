@@ -1,0 +1,282 @@
+"""The CLI probe talks to a scripted server through the real IMAP client."""
+
+import base64
+import re
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+
+import pytest
+from fakeimap import FakeSocket, command_verb
+from test_auth_oauth import ACCESS_TOKEN, TOKEN_RESPONSE
+from test_auth_oauth import CONFIG as OAUTH_CONFIG
+
+from imap_mcp import accounts, cli
+from imap_mcp.auth import store
+from imap_mcp.probe import UnguardedProbeClient
+
+PASSWORD = r'fake-"password\ending'
+
+
+@dataclass
+class ProbeServer:
+    replies: dict[bytes, bytes] = field(default_factory=dict)
+    folders: set[bytes] = field(default_factory=lambda: {b"INBOX"})
+    seen_uids: bytes = b"10 2 7"
+    commands: list[tuple[bytes, bytes]] = field(default_factory=list)
+    sockets: list[FakeSocket] = field(default_factory=list)
+    interrupt_after: bytes | None = None
+    fail_after: bytes | None = None
+
+    def create_socket(self, timeout):
+        state = self
+
+        class Socket(FakeSocket):
+            def _reply(self, cmd):
+                tag, verb = command_verb(cmd)
+                state.commands.append((verb, cmd))
+                if verb in {b"CREATE", b"DELETE", b"SELECT", b"UID STORE", b"UID SEARCH", b"LIST"}:
+                    suffix = state.replies.get(verb, b"OK done")
+                    name = cmd.split()[-1]
+                    if suffix.startswith(b"OK"):
+                        if verb == b"CREATE":
+                            state.folders.add(name)
+                        elif verb == b"DELETE":
+                            state.folders.remove(name)
+                        elif verb == b"SELECT":
+                            self.inbox += b"* 4 EXISTS\r\n* OK [PERMANENTFLAGS (\\Seen)] flags\r\n"
+                        elif verb == b"UID SEARCH":
+                            self.inbox += b"* SEARCH " + state.seen_uids + b"\r\n"
+                        elif verb == b"LIST":
+                            for folder in sorted(state.folders):
+                                # An unrelated response must never be treated as a leftover.
+                                if name.endswith(b"*") or folder == name:
+                                    self.inbox += b'* LIST () "/" "' + folder + b'"\r\n'
+                    if state.interrupt_after == verb:
+                        state.interrupt_after = None
+                        raise KeyboardInterrupt
+                    if state.fail_after == verb:
+                        state.fail_after = None
+                        raise TimeoutError("probe response lost")
+                    self.inbox += tag + b" " + suffix + b"\r\n"
+                else:
+                    super()._reply(cmd)
+
+        sock = Socket(timeout)
+        self.sockets.append(sock)
+        return sock
+
+    @property
+    def verbs(self):
+        return [verb for verb, _ in self.commands if verb != b"CAPABILITY"]
+
+
+@pytest.fixture
+def probe_server(config, monkeypatch):
+    fake = ProbeServer()
+    monkeypatch.setattr(
+        UnguardedProbeClient, "_create_socket", lambda self, t: fake.create_socket(t)
+    )
+    monkeypatch.setenv("ALPHA_PW", PASSWORD)
+    return fake
+
+
+def verify(*flags, account="alpha"):
+    return cli.main(["verify-readonly", account, *flags])
+
+
+@pytest.mark.parametrize(
+    "select, store_status",
+    [
+        (b"NO rejected", None),
+        (b"OK done", b"BAD rejected"),
+        (b"OK [READ-ONLY] downgraded", b"NO rejected"),
+    ],
+)
+def test_provider_denies_both_probes(probe_server, capsys, select, store_status):
+    probe_server.replies.update({b"CREATE": b"NO rejected", b"SELECT": select})
+    if store_status:
+        probe_server.replies[b"UID STORE"] = store_status
+    assert verify("--yes") == 0
+    assert (b"UID STORE" in probe_server.verbs) == bool(store_status)
+    assert b"DELETE" not in probe_server.verbs
+    report = capsys.readouterr().out
+    assert "CREATE " in report and "NO 'rejected'" in report
+    assert "SELECT INBOX" in report and select.decode().split()[0] in report
+    assert "APPEND, COPY, EXPUNGE, DELETE существующих папок" in report
+    if store_status:
+        assert "PERMANENTFLAGS: '(\\\\Seen)'" in report
+        assert rf"UID STORE 10 +FLAGS.SILENT (\Seen) → {store_status.decode().split()[0]}" in report
+    else:
+        assert "Не проверено: UID STORE," in report
+
+
+def test_accepted_probes_delete_only_the_new_folder(probe_server, capsys):
+    old = b"imap-mcp-probe-previous-run"
+    probe_server.folders.add(old)
+
+    assert verify("--yes") == 1
+    assert probe_server.folders == {b"INBOX", old}
+    pairs = dict(probe_server.commands)
+    created = pairs[b"CREATE"].split()[-1]
+    assert re.fullmatch(rb"imap-mcp-probe-\d{8}T\d{6}Z-[0-9a-f]{24}", created)
+    assert created == pairs[b"DELETE"].split()[-1]
+    assert pairs[b"UID STORE"].endswith(rb"UID STORE 10 +FLAGS.SILENT (\Seen)")
+    output = capsys.readouterr().out
+    assert output.index(old.decode()) < output.index("CREATE ")
+    assert "папка прошлого запуска 'INBOX'" not in output
+    assert "Удалите её вручную" in output
+    assert "Сервер разрешил: CREATE, UID STORE." in output
+    assert all(sock.closed for sock in probe_server.sockets)
+
+
+@pytest.mark.parametrize("uids", [b"", b"10 0", b"10 4294967296", b"1,2", b"1:*"])
+def test_missing_or_invalid_seen_uids_are_incomplete(probe_server, capsys, uids):
+    probe_server.replies[b"CREATE"] = b"BAD rejected"
+    probe_server.seen_uids = uids
+    assert verify("--yes") == 2
+    assert b"UID STORE" not in probe_server.verbs
+    assert b"UID SEARCH" in probe_server.verbs
+    text = capsys.readouterr().out
+    assert "Проверка неполная." in text
+    assert ("Нет прочитанного письма" if not uids else "некорректный UID") in text
+
+
+@pytest.mark.parametrize("response", [b"BAD syntax", b"WHAT unexpected", b"BYE bye"])
+def test_select_requires_tagged_no_to_substitute_for_store(probe_server, response):
+    probe_server.replies.update({b"CREATE": b"NO rejected", b"SELECT": response})
+    assert verify("--yes") == 2
+    assert b"UID STORE" not in probe_server.verbs
+
+
+@pytest.mark.parametrize("interrupt_after, expected", [(b"CREATE", 2), (b"SELECT", 1)])
+def test_interrupt_rolls_back_even_when_create_reply_is_lost(
+    probe_server, capsys, interrupt_after, expected
+):
+    probe_server.interrupt_after = interrupt_after
+    assert verify("--yes") == expected
+    assert probe_server.folders == {b"INBOX"}
+    assert probe_server.verbs.count(b"LOGIN") == 2
+    assert b"DELETE" in probe_server.verbs
+    assert "Проверка прервана." in capsys.readouterr().out
+    assert all(sock.closed for sock in probe_server.sockets)
+
+
+def test_lost_create_response_is_incomplete_and_rolls_back(probe_server):
+    probe_server.fail_after = b"CREATE"
+    assert verify("--yes") == 2
+    assert b"DELETE" in probe_server.verbs
+    assert probe_server.folders == {b"INBOX"}
+
+
+def test_failed_cleanup_names_the_folder_and_does_not_hide_accepted_write(probe_server, capsys):
+    probe_server.replies[b"DELETE"] = b"NO delete blocked"
+    assert verify("--yes") == 1
+    leftover = (probe_server.folders - {b"INBOX"}).pop().decode()
+    output = capsys.readouterr().out
+    assert f"DELETE {leftover} → NO" in output
+    assert f"удалите пробную папку {leftover} вручную" in output
+
+
+def test_declined_confirmation_precedes_network_and_says_what_would_change(
+    probe_server, monkeypatch, capsys
+):
+    def decline(_):
+        plan = capsys.readouterr().out
+        assert "создать и удалить временную папку" in plan and "прочитанном письме" in plan
+        return "n"
+
+    monkeypatch.setattr("builtins.input", decline)
+    assert verify() == 2
+    assert probe_server.sockets == []
+    assert "Проверка отменена." in capsys.readouterr().out
+
+
+def test_affirmative_confirmation_enables_probe(probe_server, monkeypatch):
+    monkeypatch.setattr("builtins.input", lambda _: "да")
+    assert verify() == 1
+    assert b"CREATE" in probe_server.verbs
+
+
+def test_yes_bypasses_confirmation_and_trace_redacts_quoted_password(
+    probe_server, monkeypatch, capsys
+):
+    def no_prompt(_):
+        pytest.fail("--yes must bypass the prompt")
+
+    monkeypatch.setattr("builtins.input", no_prompt)
+    escaped = PASSWORD.replace("\\", "\\\\").replace('"', '\\"')
+    probe_server.replies[b"CREATE"] = f"NO {escaped}".encode()
+    probe_server.replies[b"SELECT"] = b"NO rejected"
+
+    assert verify("--yes", "--trace") == 0
+    out, err = capsys.readouterr()
+    assert "LOGIN ***" in err and "IMAP < " in err
+    assert "CREATE" in out and "NO '***'" in out
+    assert PASSWORD not in out + err and escaped not in out + err
+
+
+def test_trace_redacts_oauth_wire_payload_and_echoed_secrets(probe_server, config, capsys):
+    config.write_text(OAUTH_CONFIG, encoding="utf-8")
+    accounts.clear_cache()
+    now = time.time()
+    refresh = TOKEN_RESPONSE["refresh_token"]
+    store.save_tokens(
+        "yandex", store.Tokens(ACCESS_TOKEN, refresh, now + 3600, now, "mail:imap_ro")
+    )
+    probe_server.replies[b"CREATE"] = f"NO {ACCESS_TOKEN} {refresh}".encode()
+    probe_server.replies[b"SELECT"] = b"NO rejected"
+
+    assert verify("--yes", "--trace", account="yandex") == 0
+    out, err = capsys.readouterr()
+    b64 = base64.b64encode(f"user=me@yandex.ru\1auth=Bearer {ACCESS_TOKEN}\1\1".encode()).decode()
+    assert probe_server.sockets[0].auth_responses == [b64.encode()]
+    assert "AUTHENTICATE XOAUTH2" in err and "NO '*** ***'" in out
+    assert all(secret not in out + err for secret in (ACCESS_TOKEN, refresh, b64))
+
+
+@pytest.mark.parametrize("key", ["off", "missing"])
+def test_verify_rejects_disabled_or_unknown_account_before_network(probe_server, key, monkeypatch):
+    monkeypatch.setenv("OFF_PW", "fake-disabled-password")
+    assert verify("--yes", account=key) == 2
+    assert not probe_server.sockets
+
+
+def test_login_rejects_multiline_password_before_writing_credentials(probe_server, monkeypatch):
+    monkeypatch.setenv("ALPHA_PW", "fake\npassword")
+    assert verify("--yes") == 2
+    assert b"LOGIN" not in probe_server.verbs
+    assert b"CREATE" not in probe_server.verbs
+
+
+def test_server_entry_point_serves_a_tool_without_loading_probe(tmp_path, monkeypatch):
+    config = tmp_path / "accounts.toml"
+    config.write_text("", encoding="utf-8")
+    monkeypatch.setenv("IMAP_MCP_ACCOUNTS", str(config))
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import asyncio
+import sys
+from mcp.client import Client
+from imap_mcp import main, server
+
+async def call_tool():
+    async with Client(server.mcp) as client:
+        result = await client.call_tool("list_accounts", {})
+        assert not result.is_error, result
+
+server.mcp.run = lambda: asyncio.run(call_tool())
+assert main([]) == 0
+assert 'imap_mcp.probe' not in sys.modules
+""",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr

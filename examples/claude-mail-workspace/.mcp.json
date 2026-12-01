@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "imap-mcp": {
+      "type": "stdio",
+      "command": "uv",
+      "args": ["run", "--locked", "--directory", "${IMAP_MCP_PROJECT_DIR}", "imap-mcp"],
+      "timeout": 75000
+    }
+  }
+}
