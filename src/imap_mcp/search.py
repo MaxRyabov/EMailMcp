@@ -45,6 +45,8 @@ def uids(
     box: MailBox, query: str | None, since: dt.date | None, unread_only: bool, *, limit: int
 ) -> list[int]:
     """Keep up to limit distinct matching UIDs, largest first."""
+    if limit <= 0:
+        return []
     if query is None or query.isascii():
         candidates = map(int, box.uids(criteria(query, since, unread_only)))
     else:

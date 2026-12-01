@@ -37,7 +37,7 @@ git clone https://github.com/MaxRyabov/EMailMcp
 cd EMailMcp
 cp accounts.example.toml accounts.toml
 $EDITOR accounts.toml           # add your accounts
-read -rs -p 'IMAP app password: ' PERSONAL_IMAP_PASSWORD
+IFS= read -rs -p 'IMAP app password: ' PERSONAL_IMAP_PASSWORD
 printf '\n'
 export PERSONAL_IMAP_PASSWORD
 uv run imap-mcp                 # starts the MCP server on stdio
@@ -105,10 +105,12 @@ enabled = true
 | Yandex Mail / Yandex 360 | `imap.yandex.com` | [Yandex OAuth](#yandex-oauth) |
 | Outlook.com / Microsoft 365 | not supported | Microsoft IMAP OAuth is outside the supported provider profiles |
 
-All standard providers use port 993 (implicit TLS), the default. The client
+All standard providers use port 993 (implicit TLS), the default. IMAP requires
+TLS 1.2 or newer. The client
 verifies the server certificate and hostname before authenticating. For a
-self-hosted mail server, use a certificate for its configured hostname
-and add your private CA to the trust store if needed.
+self-hosted mail server, use a certificate for its configured hostname.
+If you use a private CA, set `SSL_CERT_FILE` only for the process running
+imap-mcp to point to a PEM bundle containing the required trust roots.
 
 ### Passwords
 

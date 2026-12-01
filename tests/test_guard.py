@@ -17,6 +17,12 @@ from imap_mcp.guard import ReadOnlyMailBox, ReadOnlyViolation
 def test_password_imap_uses_verified_tls_by_default(box):
     assert box.client.ssl_context.verify_mode == ssl.CERT_REQUIRED
     assert box.client.ssl_context.check_hostname
+    assert box.client.ssl_context.minimum_version >= ssl.TLSVersion.TLSv1_2
+
+
+def test_direct_guard_client_has_a_socket_timeout(sockets):
+    with guard.ReadOnlyIMAP4_SSL("imap.example.com"):
+        assert sockets[-1].timeout == 30
 
 
 def test_imap_retains_a_custom_verifying_context(sockets):
@@ -31,6 +37,14 @@ def test_imap_refuses_insecure_context_before_opening_a_socket(sockets, verify_m
     context.check_hostname = False
     context.verify_mode = verify_mode
     with pytest.raises(ValueError, match="certificate and hostname verification"):
+        ReadOnlyMailBox("imap.example.com", ssl_context=context)
+    assert sockets == []
+
+
+def test_imap_refuses_a_tls_context_without_a_modern_protocol_floor(sockets):
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.MINIMUM_SUPPORTED
+    with pytest.raises(ValueError, match="minimum protocol version of TLS 1.2"):
         ReadOnlyMailBox("imap.example.com", ssl_context=context)
     assert sockets == []
 

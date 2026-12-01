@@ -22,6 +22,8 @@ from imap_tools import MailBox
 
 from ._imap_trace import TracedIMAP4_SSL
 
+_SOCKET_TIMEOUT = 30
+
 # Commands allowed regardless of the selected folder.
 _SESSION_COMMANDS = frozenset(
     {"CAPABILITY", "NOOP", "LOGIN", "AUTHENTICATE", "LOGOUT", "ID", "NAMESPACE", "LIST", "STATUS"}
@@ -78,9 +80,9 @@ class ReadOnlyIMAP4_SSL(TracedIMAP4_SSL):  # noqa: N801 -- mirrors imaplib.IMAP4
     def __init__(
         self,
         host: str = "",
-        port: int = 993,
+        port: int = imaplib.IMAP4_SSL_PORT,
         ssl_context: ssl.SSLContext | None = None,
-        timeout: float | None = None,
+        timeout: float | None = _SOCKET_TIMEOUT,
         *,
         tracer: Callable[[str], None] | None = None,
     ):
@@ -88,6 +90,8 @@ class ReadOnlyIMAP4_SSL(TracedIMAP4_SSL):  # noqa: N801 -- mirrors imaplib.IMAP4
             ssl_context = ssl.create_default_context()
         if ssl_context.verify_mode != ssl.CERT_REQUIRED or not ssl_context.check_hostname:
             raise ValueError("IMAP requires certificate and hostname verification")
+        if ssl_context.minimum_version < ssl.TLSVersion.TLSv1_2:
+            raise ValueError("IMAP requires a minimum protocol version of TLS 1.2")
         super().__init__(host, port, ssl_context=ssl_context, timeout=timeout, tracer=tracer)
 
     def _command(self, name, *args):
@@ -196,8 +200,8 @@ class ReadOnlyMailBox(MailBox):
     def __init__(
         self,
         host: str = "",
-        port: int = 993,
-        timeout: float = 30,
+        port: int = imaplib.IMAP4_SSL_PORT,
+        timeout: float = _SOCKET_TIMEOUT,
         ssl_context: ssl.SSLContext | None = None,
         tracer: Callable[[str], None] | None = None,
     ):

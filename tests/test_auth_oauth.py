@@ -350,12 +350,6 @@ def test_oauth_trial_and_read_connections_verify_tls(account, opener, sockets, m
         return open_fake_socket(client, timeout)
 
     monkeypatch.setattr(ReadOnlyIMAP4_SSL, "_create_socket", create_socket)
-    monkeypatch.setattr(
-        FakeSocket,
-        "settimeout",
-        lambda sock, timeout: setattr(sock, "timeout", timeout),
-        raising=False,
-    )
     authorize(account, opener, reply(200, TOKEN_RESPONSE))
     with imap.open_box(account):
         pass
@@ -423,6 +417,13 @@ def test_not_authorized_yet_is_no_credential(account, opener):
     assert st.status == "no-credential"
     assert "imap-mcp auth yandex" in st.hint
     assert opener.requests == []
+
+
+def test_unavailable_keyring_status_reports_storage_fault(account):
+    keyring.set_keyring(fail.Keyring())
+    status = oauth.OAuthCredential(account).offline_status()
+    assert status.status == "no-credential"
+    assert "хранилище секретов недоступно" in status.hint
 
 
 def test_token_expiring_in_20_days_warns_but_works(account, sockets):

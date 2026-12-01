@@ -140,8 +140,10 @@ def test_oauth_account_gets_provider_defaults(write_config):
     [
         ("imap.yandex.com", 993, True),
         ("IMAP.YANDEX.RU", 993, True),
+        ("IMAP.YANDEX.COM.", 993, True),
         ("imap.ya.ru", 993, True),
         ("imap.yandex.com.example.invalid", 993, False),
+        ("imap.yandex.com..", 993, False),
         ("imap.yandex.com", 1993, False),
     ],
 )
@@ -158,7 +160,7 @@ def test_oauth_account_requires_provider_owned_imap_endpoint(write_config, host,
     """)
     if accepted:
         yandex = accounts.get_account("yandex")
-        assert (yandex.host, yandex.port) == (host, port)
+        assert (yandex.host, yandex.port) == (host.lower().removesuffix("."), port)
     else:
         assert broken(accounts.load())["yandex"].startswith("config-error: OAuth IMAP requires")
 
@@ -177,7 +179,19 @@ def test_missing_or_invalid_auth_fields(write_config, entry, error):
     assert broken(accounts.load())["y"].startswith(error)
 
 
-@pytest.mark.parametrize("field", ["password", "client_secret", "access_token", "refresh_token"])
+@pytest.mark.parametrize(
+    "field",
+    [
+        "password",
+        "Password",
+        "app_password",
+        "client_secret",
+        "access_token",
+        "refresh_token",
+        "token",
+        "api_key",
+    ],
+)
 def test_account_config_refuses_inline_credentials_without_echoing_them(write_config, field):
     secret = "sample-inline-credential"
     write_config(UPSTREAM + f'\n{field} = "{secret}"\n')

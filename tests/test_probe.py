@@ -181,6 +181,17 @@ def test_missing_or_invalid_seen_uids_are_incomplete(probe_server, capsys, uids)
     assert ("Нет прочитанного письма" if not uids else "некорректный UID") in text
 
 
+def test_accepted_create_takes_priority_when_store_probe_is_skipped(probe_server, capsys):
+    probe_server.seen_uids = b""
+
+    assert verify("--yes") == 1
+    assert b"UID STORE" not in probe_server.verbs
+    assert probe_server.folders == {b"INBOX"}
+    report = capsys.readouterr().out
+    assert "Нет прочитанного письма" in report
+    assert "Сервер разрешил: CREATE." in report
+
+
 @pytest.mark.parametrize("response", [b"BAD syntax", b"WHAT unexpected", b"BYE bye"])
 def test_select_requires_tagged_no_to_substitute_for_store(probe_server, response):
     probe_server.replies.update({b"CREATE": b"NO rejected", b"SELECT": response})
@@ -217,8 +228,9 @@ def test_failed_cleanup_names_the_folder_and_does_not_hide_accepted_write(probe_
     assert f"удалите пробную папку {leftover} вручную" in output
 
 
+@pytest.mark.parametrize("confirmation_error", [None, EOFError, KeyboardInterrupt])
 def test_declined_confirmation_precedes_network_and_says_what_would_change(
-    probe_server, monkeypatch, capsys
+    probe_server, monkeypatch, capsys, confirmation_error
 ):
     def decline(prompt):
         plan = capsys.readouterr().out
@@ -226,6 +238,8 @@ def test_declined_confirmation_precedes_network_and_says_what_would_change(
         assert "служебные данные синхронизации" in plan
         assert "без параллельных проверок" in plan
         assert "Условия соблюдены и проверка разрешена?" in prompt
+        if confirmation_error is not None:
+            raise confirmation_error
         return "n"
 
     monkeypatch.setattr("builtins.input", decline)
@@ -257,13 +271,13 @@ def test_yes_bypasses_confirmation_and_trace_redacts_quoted_password(
 
         monkeypatch.setattr(UnguardedProbeClient, "_quote", quote_bytes)
     escaped = PASSWORD.replace("\\", "\\\\").replace('"', '\\"')
-    probe_server.replies[b"CREATE"] = f"NO {escaped}".encode()
+    probe_server.replies[b"CREATE"] = f"NO {escaped} {PASSWORD}".encode()
     probe_server.replies[b"SELECT"] = b"NO rejected"
 
     assert verify("--yes", "--trace") == 0
     out, err = capsys.readouterr()
     assert "LOGIN ***" in err and "IMAP < " in err
-    assert "CREATE" in out and "NO '***'" in out
+    assert "CREATE" in out and "NO '*** ***'" in out
     assert PASSWORD not in out + err and escaped not in out + err
 
 

@@ -288,6 +288,32 @@ def test_ascii_search_is_one_command_without_literal(mail):
     )
 
 
+def test_ascii_search_quotes_each_operand(mail):
+    alpha = mail["alpha"]
+    server.search_emails(r'quote " and \ slash (literal)*', account="alpha")
+    [command] = alpha.searches
+    phrase = rb'"quote \" and \\ slash (literal)*"'
+    assert command.endswith(
+        b"UID SEARCH CHARSET US-ASCII (OR OR FROM "
+        + phrase
+        + b" SUBJECT "
+        + phrase
+        + b" TEXT "
+        + phrase
+        + b")"
+    )
+
+
+@pytest.mark.parametrize("limit", [0, -1])
+def test_search_nonpositive_internal_limit_sends_no_search(mail, limit):
+    account = accounts.get_account("alpha")
+    result = mail.pool.run(
+        account, lambda box: search.uids(box, "invoice", None, False, limit=limit)
+    )
+    assert result == []
+    assert not mail["alpha"].searches
+
+
 def test_search_unread_only(mail):
     mail["alpha"].add(make_message(subject="invoice read"), flags=SEEN)
     mail["alpha"].add(make_message(subject="invoice new"))

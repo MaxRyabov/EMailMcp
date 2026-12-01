@@ -42,7 +42,7 @@ class ProviderProfile:
         return (self.imap_host, *self.imap_aliases)
 
     def permits_imap_endpoint(self, host: str, port: int) -> bool:
-        return host.lower() in self.imap_hosts and port == self.imap_port
+        return host in self.imap_hosts and port == self.imap_port
 
 
 _YANDEX_ACCESS_URL = "https://id.yandex.ru/personal/data-access"

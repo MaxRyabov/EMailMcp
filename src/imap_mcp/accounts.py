@@ -28,6 +28,17 @@ DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "accounts.toml"
 KEY_BODY = r"[a-z0-9_-]{1,32}"  # also the account segment of a message id (ids.py)
 KEY_PATTERN = re.compile(rf"^(?:{KEY_BODY})$")
 AUTH_METHODS = ("password", "oauth")
+_INLINE_CREDENTIAL_FIELDS = frozenset(
+    {
+        "password",
+        "app_password",
+        "client_secret",
+        "access_token",
+        "refresh_token",
+        "token",
+        "api_key",
+    }
+)
 
 
 def config_path() -> Path:
@@ -98,8 +109,8 @@ def _parse(raw: object) -> Account:
         raise AccountConfigError(
             "scope is not allowed: access rights come only from the provider profile"
         )
-    for field in ("password", "client_secret", "access_token", "refresh_token"):
-        if field in raw:
+    for field in raw:
+        if field.lower() in _INLINE_CREDENTIAL_FIELDS:
             raise AccountConfigError(f"{field} is not allowed: keep secrets outside accounts.toml")
     auth = raw.get("auth", "password")
     if auth not in AUTH_METHODS:
@@ -133,11 +144,14 @@ def _parse(raw: object) -> Account:
         port = int(port or 993)
     except (TypeError, ValueError):
         raise AccountConfigError("invalid port") from None
-    if auth == "oauth" and not profile.permits_imap_endpoint(host, port):
-        raise AccountConfigError(
-            f"OAuth IMAP requires one of {', '.join(profile.imap_hosts)} "
-            f"on port {profile.imap_port}"
-        )
+    if auth == "oauth":
+        # Use the same DNS name for the authorization check, socket and TLS SNI.
+        host = host.lower().removesuffix(".") if host.isascii() else host
+        if not profile.permits_imap_endpoint(host, port):
+            raise AccountConfigError(
+                f"OAuth IMAP requires one of {', '.join(profile.imap_hosts)} "
+                f"on port {profile.imap_port}"
+            )
 
     return Account(
         key=key,

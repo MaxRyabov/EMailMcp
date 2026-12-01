@@ -40,6 +40,13 @@
 
 ## Войдите и проверьте доступ
 
+Перед авторизацией проверьте выбранное хранилище командой
+`uv run python -c "import keyring; print(keyring.get_keyring())"`.
+Подойдут Windows Credential Locker, macOS Keychain или Secret Service
+в Linux. Если команда показывает цепочку бэкендов, явно выберите один
+защищённый бэкенд. В Linux без графической сессии настройте защищённое
+хранилище до получения токена. [Настройка keyring](https://keyring.readthedocs.io/en/latest/#configuring)
+
 ```sh
 uv run imap-mcp auth yandex
 uv run imap-mcp status

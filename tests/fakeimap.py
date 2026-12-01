@@ -49,6 +49,9 @@ class FakeSocket:
         self._auth_tag = None
         self.auth_responses = []  # client lines sent after the AUTHENTICATE continuation
 
+    def settimeout(self, value):
+        self.timeout = value
+
     # client -> server
     def sendall(self, data):
         if self.closed:
