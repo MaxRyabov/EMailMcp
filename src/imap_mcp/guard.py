@@ -20,7 +20,7 @@ from contextlib import suppress
 
 from imap_tools import MailBox
 
-from ._imap_trace import TracedIMAP4_SSL
+from ._imap_trace import TracedIMAP4_SSL, default_imap_tls_context
 
 _SOCKET_TIMEOUT = 30
 
@@ -87,7 +87,7 @@ class ReadOnlyIMAP4_SSL(TracedIMAP4_SSL):  # noqa: N801 -- mirrors imaplib.IMAP4
         tracer: Callable[[str], None] | None = None,
     ):
         if ssl_context is None:
-            ssl_context = ssl.create_default_context()
+            ssl_context = default_imap_tls_context()
         if ssl_context.verify_mode != ssl.CERT_REQUIRED or not ssl_context.check_hostname:
             raise ValueError("IMAP requires certificate and hostname verification")
         if ssl_context.minimum_version < ssl.TLSVersion.TLSv1_2:

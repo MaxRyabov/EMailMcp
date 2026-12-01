@@ -25,8 +25,26 @@ def test_direct_guard_client_has_a_socket_timeout(sockets):
         assert sockets[-1].timeout == 30
 
 
+@pytest.mark.parametrize(
+    "platform_minimum, expected",
+    [
+        (ssl.TLSVersion.MINIMUM_SUPPORTED, ssl.TLSVersion.TLSv1_2),
+        (ssl.TLSVersion.TLSv1_3, ssl.TLSVersion.TLSv1_3),
+    ],
+)
+def test_default_imap_context_enforces_floor_without_weakening_platform(
+    sockets, monkeypatch, platform_minimum, expected
+):
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = platform_minimum
+    monkeypatch.setattr(ssl, "create_default_context", lambda: context)
+    with guard.ReadOnlyIMAP4_SSL("imap.example.com") as client:
+        assert client.ssl_context.minimum_version == expected
+
+
 def test_imap_retains_a_custom_verifying_context(sockets):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     with ReadOnlyMailBox("imap.example.com", ssl_context=context) as box:
         assert box.client.ssl_context is context
 

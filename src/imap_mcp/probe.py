@@ -6,14 +6,13 @@ import datetime as dt
 import imaplib
 import re
 import secrets
-import ssl
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, suppress
 
 from imap_tools import BaseMailBox
 from imap_tools.errors import ImapToolsError
 
-from ._imap_trace import TracedIMAP4_SSL
+from ._imap_trace import TracedIMAP4_SSL, default_imap_tls_context
 from .accounts import Account
 from .auth import CredentialProvider, CredentialUnavailable, credential_for
 from .redact import MASK, redact, register
@@ -66,7 +65,7 @@ class _ProbeMailbox(BaseMailBox):
             self.account.host,
             self.account.port,
             timeout=SOCKET_TIMEOUT,
-            ssl_context=ssl.create_default_context(),
+            ssl_context=default_imap_tls_context(),
             tracer=self.trace,
         )
 

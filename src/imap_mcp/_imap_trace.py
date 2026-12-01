@@ -1,6 +1,7 @@
 """IMAP wire tracing shared by the read-only server and CLI probe."""
 
 import imaplib
+import ssl
 import sys
 from collections.abc import Callable
 from contextlib import suppress
@@ -11,6 +12,12 @@ from .redact import MASK, redact
 _AUTH_REPLY_CODES = frozenset(
     {"AUTHENTICATIONFAILED", "AUTHORIZATIONFAILED", "EXPIRED", "PRIVACYREQUIRED", "UNAVAILABLE"}
 )
+
+
+def default_imap_tls_context() -> ssl.SSLContext:
+    context = ssl.create_default_context()
+    context.minimum_version = max(context.minimum_version, ssl.TLSVersion.TLSv1_2)
+    return context
 
 
 class TracedIMAP4_SSL(imaplib.IMAP4_SSL):  # noqa: N801 -- mirrors imaplib.IMAP4_SSL
