@@ -29,11 +29,11 @@ class ProbeServer:
     interrupt_after: bytes | None = None
     fail_after: bytes | None = None
 
-    def create_socket(self, timeout):
+    def create_socket(self, timeout: float | None) -> FakeSocket:
         state = self
 
         class Socket(FakeSocket):
-            def _reply(self, cmd):
+            def _reply(self, cmd: bytes) -> None:
                 tag, verb = command_verb(cmd)
                 state.commands.append((verb, cmd))
                 if verb in {b"CREATE", b"DELETE", b"SELECT", b"UID STORE", b"UID SEARCH", b"LIST"}:
@@ -118,7 +118,13 @@ def test_accepted_probes_delete_only_the_new_folder(probe_server, capsys):
 
     assert verify("--yes") == 1
     assert probe_server.folders == {b"INBOX", old}
-    pairs = dict(probe_server.commands)
+    writes = {b"CREATE", b"DELETE", b"UID STORE"}
+    assert [verb for verb in probe_server.verbs if verb in writes] == [
+        b"CREATE",
+        b"UID STORE",
+        b"DELETE",
+    ]
+    pairs = {verb: cmd for verb, cmd in probe_server.commands if verb in writes}
     created = pairs[b"CREATE"].split()[-1]
     assert re.fullmatch(rb"imap-mcp-probe-\d{8}T\d{6}Z-[0-9a-f]{24}", created)
     assert created == pairs[b"DELETE"].split()[-1]
@@ -157,7 +163,7 @@ def test_interrupt_rolls_back_even_when_create_reply_is_lost(
     probe_server.interrupt_after = interrupt_after
     assert verify("--yes") == expected
     assert probe_server.folders == {b"INBOX"}
-    assert probe_server.verbs.count(b"LOGIN") == 2
+    assert probe_server.verbs.count(b"LOGIN") == 2  # initial connection and cleanup retry
     assert b"DELETE" in probe_server.verbs
     assert "Проверка прервана." in capsys.readouterr().out
     assert all(sock.closed for sock in probe_server.sockets)
@@ -239,7 +245,9 @@ def test_trace_redacts_oauth_wire_payload_and_echoed_secrets(probe_server, confi
 
     assert verify("--yes", "--trace", account="yandex") == 0
     out, err = capsys.readouterr()
-    b64 = base64.b64encode(f"user=me@yandex.ru\1auth=Bearer {ACCESS_TOKEN}\1\1".encode()).decode()
+    b64 = base64.b64encode(
+        f"user=me@yandex.ru\x01auth=Bearer {ACCESS_TOKEN}\x01\x01".encode()
+    ).decode()
     assert probe_server.sockets[0].auth_responses == [b64.encode()]
     assert "AUTHENTICATE XOAUTH2" in err and "NO '*** ***'" in out
     assert all(secret not in out + err for secret in (ACCESS_TOKEN, refresh, b64))
@@ -266,6 +274,7 @@ def test_server_entry_point_serves_a_tool_without_loading_probe(tmp_path, monkey
     result = subprocess.run(
         [
             sys.executable,
+            "-I",
             "-c",
             """
 import asyncio
@@ -283,6 +292,7 @@ assert main([]) == 0
 assert 'imap_mcp.probe' not in sys.modules
 """,
         ],
+        cwd=tmp_path,
         capture_output=True,
         text=True,
         timeout=30,

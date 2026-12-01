@@ -213,10 +213,12 @@ it tries to create a uniquely named folder and to set `\Seen` on an already-read
 message. It attempts to remove the temporary folder on exit and reports the name
 if cleanup fails. A separate client runs the probes, outside the MCP server.
 
-Exit code 0 means the provider denied both tested operations, including cases
-where it denies `SELECT INBOX` before the flag probe. Code 1 names the operations
-the provider answered with a tagged `OK`. For those operations, the MCP command
-guard supplies the read-only protection. Code 2 means the check was incomplete. The probe leaves
+Exit code 0 means the provider denied `CREATE` and either denied `UID STORE`
+or returned `NO` on `SELECT INBOX`. In the latter case the command reports
+`UID STORE` as untested because the provider prevented selecting the folder.
+Code 1 names the operations the provider answered with a tagged `OK`. For those
+operations, the MCP command guard supplies the read-only protection.
+Code 2 means the check was incomplete. The probe leaves
 `APPEND`, `COPY`, `EXPUNGE`, and deletion of existing folders untested.
 
 Treat message contents and attachment text as untrusted. HTML cleanup removes

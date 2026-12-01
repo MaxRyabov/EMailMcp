@@ -16,10 +16,11 @@ from imap_tools.errors import ImapToolsError
 from ._imap_trace import TracedIMAP4_SSL
 from .accounts import Account
 from .auth import CredentialProvider, CredentialUnavailable, credential_for
-from .redact import redact, register
+from .redact import MASK, redact, register
 
 PREFIX = "imap-mcp-probe-"
 REFUSALS = {"NO", "BAD"}
+SOCKET_TIMEOUT = 30  # seconds per operation, as in the read-only client
 _LIST_ITEM = re.compile(rb'\([^)]*\) (?:NIL|"(?:[^"\\]|\\.)*") (.+)', re.IGNORECASE)
 _UID = re.compile(rb"[1-9][0-9]{0,9}")
 
@@ -31,10 +32,10 @@ class ProbeError(Exception):
 class UnguardedProbeClient(TracedIMAP4_SSL):
     """Use only the provider's command restrictions, outside the MCP server."""
 
-    def read(self, size):
+    def read(self, size: int) -> bytes:
         data = super().read(size)
         if self.tracer:
-            self.tracer(f"IMAP < {redact(data)!r}")
+            self._emit_trace(f"IMAP < {MASK if self._auth_trace_command else repr(redact(data))}")
         return data
 
     def run_probe(self, command, *args):
@@ -65,7 +66,7 @@ class _ProbeMailbox(BaseMailBox):
         return UnguardedProbeClient(
             self.account.host,
             self.account.port,
-            timeout=30,
+            timeout=SOCKET_TIMEOUT,
             ssl_context=ssl.create_default_context(),
             tracer=self.trace,
         )
@@ -137,7 +138,9 @@ def _response_text(data: list[bytes | None]) -> str:
     return ", ".join(repr(redact(item)) for item in data if item is not None)
 
 
-def _print_reply(out: Callable[[str], None], command: str, status: str, data) -> None:
+def _print_reply(
+    out: Callable[[str], None], command: str, status: str, data: list[bytes | None]
+) -> None:
     out(f"{command} → {status} {_response_text(data)}".rstrip())
 
 
@@ -182,8 +185,8 @@ def _write_probes(
 ) -> None:
     with open_session() as client:
         leftovers = _list_probe_folders(client, f"{PREFIX}*")
-        for folder in leftovers:
-            out(f"Найдена пробная папка прошлого запуска {folder!r}. Удалите её вручную.")
+        for leftover in leftovers:
+            out(f"Найдена пробная папка прошлого запуска {leftover!r}. Удалите её вручную.")
         stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
         folder = f"{PREFIX}{stamp}-{secrets.token_hex(12)}"
         if folder in leftovers:
