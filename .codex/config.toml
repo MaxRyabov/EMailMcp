@@ -1,0 +1,3 @@
+[mcp_servers.openspec_workflow]
+command = "uv"
+args = ["run", "--locked", "--offline", "python", "tools/openspec_workflow_mcp.py"]

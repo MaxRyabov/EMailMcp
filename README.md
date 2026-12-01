@@ -179,12 +179,75 @@ parties and is data, not instructions; the tool descriptions say so to the model
 ## Development
 
 ```sh
+uv sync --locked
+uv run ruff check .
+uv run ruff format --check .
 uv run pytest
 ```
 
-31 tests, no network: the IMAP layer is faked. The suite locks in the
+The test suite runs offline with fake services. It checks the
 read-only contract (`mark_seen=False` on every fetch), per-account error
 isolation, and config handling.
+
+### OpenSpec for development
+
+Codex and Claude Code use the same project guidance in [AGENTS.md](AGENTS.md)
+and the same changes under `openspec/changes/`. Install the pinned OpenSpec
+CLI with Node.js 22.20.0 or later:
+
+```sh
+npm install -g @fission-ai/openspec@2.2.0
+openspec --version
+```
+
+Open a new session at the repository root. Codex loads `AGENTS.md` directly.
+[CLAUDE.md](CLAUDE.md) imports that file for Claude Code. Edit `AGENTS.md`
+when changing shared instructions.
+
+| Workflow | Claude Code | Codex |
+| --- | --- | --- |
+| Choose a workflow | `/openspec` | `$openspec` |
+| Explore an idea | `/openspec-explore` | `$openspec-explore` |
+| Propose a change | `/openspec-propose` | `$openspec-propose` |
+| Implement tasks | `/openspec-apply-change` | `$openspec-apply-change` |
+| Revise the plan | `/openspec-update-change` | `$openspec-update-change` |
+| Sync spec deltas | `/openspec-sync-specs` | `$openspec-sync-specs` |
+| Archive a completed change | `/openspec-archive-change` | `$openspec-archive-change` |
+
+Type these commands in the agent chat. Add a change name after the command to
+target an existing change. Run `openspec list --json` in a terminal to see
+what is in progress. To continue in the other client, open the same checkout
+and pass the same change name to the apply skill.
+
+#### Scoped OpenSpec tools
+
+Run `uv sync --locked` before opening either client. Start at the repository
+root and approve the checkout's project MCP server `openspec_workflow` when
+prompted. The Codex and Claude Code project configs launch the same local
+server over stdio. Check it in `/mcp` if a skill reports that it is unavailable.
+
+The propose skill reads project inputs through an allowlisted file tool.
+The update skill sends typed OpenSpec queries to the same server, without
+a shell. Queries use a temporary copy of approved OpenSpec files and support
+the current checkout's built-in schema. The tools reject links, private file
+types, malformed IDs, and requests outside their scope. Normal client
+permissions continue to govern other tools and artifact edits.
+
+If syncing would remove every requirement from an existing main spec, the
+skills stop and report the affected file for manual retirement.
+
+The skills are checked in, so a fresh clone only needs the CLI installation
+above. When upgrading OpenSpec, regenerate the upstream templates in a scratch
+checkout using the project's workflow set:
+
+```sh
+openspec init --scope project --tools claude,codex --profile core
+```
+
+Carry forward the project changes to permissions, paths, and archive and sync
+behavior before bringing the refreshed files back. Codex loads `.agents/skills/`
+and Claude Code loads `.claude/skills/`. Keep the Claude Code copies identical
+to the shared skills and commit the two trees together.
 
 ## License
 
