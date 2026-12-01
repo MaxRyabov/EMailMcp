@@ -30,4 +30,4 @@ A store is a separate OpenSpec repository registered on this machine, for specs 
 ## Something is wrong
 
 - Run `openspec doctor` and read what it reports.
-- For feedback, show the user the exact text to send and omit credentials and private project details. If they explicitly approve sending it, pass the text as one literal argument to `openspec feedback` without building shell source from it.
+- For feedback, show the user the exact text to send and omit credentials and private project details. If they explicitly approve sending it, use `openspec feedback --` and pass the approved text as one literal argument after `--`.
