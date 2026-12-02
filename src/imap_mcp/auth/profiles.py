@@ -21,6 +21,8 @@ class ProviderProfile:
     device_grant_type: str
     device_code_param: str
     verification_url_field: str
+    verification_urls: tuple[str, ...]
+    device_code_max_seconds: int
     # Codes that keep the poll going; the value is how many seconds to add to the interval.
     pending_errors: Mapping[str, int]
     # Codes that stop the poll, with the text shown to the user.
@@ -29,12 +31,20 @@ class ProviderProfile:
     expiry_warning: dt.timedelta
     # Where the user revokes the app's access by hand.
     access_management_url: str
+    imap_aliases: tuple[str, ...] = ()
     # AUTHENTICATE XOAUTH2 in one line (SASL-IR) instead of imaplib's two steps (D17).
     xoauth2_inline: bool = False
     # Why IMAP rejects a token the provider has just issued (`imap-mcp auth`).
     new_token_rejection_reasons: tuple[str, ...] = field(default=())
     # Why IMAP rejects a stored token that has not expired yet (status reauth-required).
     valid_token_rejection_reasons: tuple[str, ...] = field(default=())
+
+    @property
+    def imap_hosts(self) -> tuple[str, ...]:
+        return (self.imap_host, *self.imap_aliases)
+
+    def permits_imap_endpoint(self, host: str, port: int) -> bool:
+        return host in self.imap_hosts and port == self.imap_port
 
 
 _YANDEX_ACCESS_URL = "https://id.yandex.ru/personal/data-access"
@@ -48,9 +58,12 @@ YANDEX = ProviderProfile(
     scope="mail:imap_ro",
     imap_host="imap.yandex.com",
     imap_port=993,
+    imap_aliases=("imap.yandex.ru", "imap.ya.ru"),
     device_grant_type="device_code",
     device_code_param="code",
     verification_url_field="verification_url",
+    verification_urls=("https://oauth.yandex.ru/device", "https://oauth.yandex.com/device"),
+    device_code_max_seconds=600,
     # Read-only mappings: the profile is shared by every account.
     pending_errors=MappingProxyType({"authorization_pending": 0, "slow_down": 5}),
     fatal_errors=MappingProxyType(

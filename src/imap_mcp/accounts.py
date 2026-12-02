@@ -6,7 +6,7 @@ from the system keyring (auth/store.py).
 
 The file is parsed account by account: a broken entry gets status
 `config-error: <reason>` and the others keep working. The registry is re-read
-when the file's mtime changes, so edits apply without a restart.
+when the file changes or is replaced, so edits apply without a restart.
 """
 
 from __future__ import annotations
@@ -28,6 +28,22 @@ DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "accounts.toml"
 KEY_BODY = r"[a-z0-9_-]{1,32}"  # also the account segment of a message id (ids.py)
 KEY_PATTERN = re.compile(rf"^(?:{KEY_BODY})$")
 AUTH_METHODS = ("password", "oauth")
+_INLINE_CREDENTIAL_FIELDS = frozenset(
+    {
+        "password",
+        "passwd",
+        "pwd",
+        "app_password",
+        "secret",
+        "client_secret",
+        "access_token",
+        "refresh_token",
+        "oauth_token",
+        "bearer_token",
+        "token",
+        "api_key",
+    }
+)
 
 
 def config_path() -> Path:
@@ -85,6 +101,22 @@ class Registry:
     broken: list[BrokenAccount]
 
 
+def _inline_credential_field(raw: dict) -> str | None:
+    pending: list[dict | list] = [raw]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            for key, child in value.items():
+                field = key.strip()
+                if field.lower().replace("-", "_") in _INLINE_CREDENTIAL_FIELDS:
+                    return field
+                if isinstance(child, (dict, list)):
+                    pending.append(child)
+        else:
+            pending.extend(child for child in value if isinstance(child, (dict, list)))
+    return None
+
+
 def _parse(raw: object) -> Account:
     """One validated account; raises AccountConfigError with a short reason."""
     if not isinstance(raw, dict):
@@ -98,10 +130,15 @@ def _parse(raw: object) -> Account:
         raise AccountConfigError(
             "scope is not allowed: access rights come only from the provider profile"
         )
+    if field := _inline_credential_field(raw):
+        raise AccountConfigError(f"{field} is not allowed: keep secrets outside accounts.toml")
+    enabled = raw.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise AccountConfigError("enabled must be a boolean")
     auth = raw.get("auth", "password")
     if auth not in AUTH_METHODS:
         expected = ", ".join(AUTH_METHODS)
-        raise AccountConfigError(f"invalid auth {auth!r}, expected one of {expected}")
+        raise AccountConfigError(f"invalid auth, expected one of {expected}")
     email = raw.get("email")
     if not isinstance(email, str) or not email:
         raise AccountConfigError("missing email")
@@ -111,8 +148,10 @@ def _parse(raw: object) -> Account:
     client_id = raw.get("client_id")
     password_env = raw.get("password_env")
     if auth == "oauth":
-        if not provider:
+        if provider is None or provider == "":
             raise AccountConfigError("missing oauth_provider")
+        if not isinstance(provider, str):
+            raise AccountConfigError("oauth_provider must be a string")
         if provider not in PROVIDERS:
             raise AccountConfigError(
                 f"unknown oauth_provider {provider!r}, supported: {', '.join(sorted(PROVIDERS))}"
@@ -121,15 +160,30 @@ def _parse(raw: object) -> Account:
             raise AccountConfigError("missing client_id")
         profile = PROVIDERS[provider]
         host = host or profile.imap_host
-        port = port or profile.imap_port
+        if port is None:
+            port = profile.imap_port
     elif not isinstance(password_env, str) or not password_env:
         raise AccountConfigError("missing password_env")
     if not isinstance(host, str) or not host:
         raise AccountConfigError("missing host")
+    if port is None:
+        port = 993
+    if isinstance(port, bool) or not isinstance(port, (int, str)):
+        raise AccountConfigError("invalid port")
     try:
-        port = int(port or 993)
-    except (TypeError, ValueError):
+        port = int(port)
+    except ValueError:
         raise AccountConfigError("invalid port") from None
+    if not 1 <= port <= 65535:
+        raise AccountConfigError("invalid port")
+    if auth == "oauth":
+        # Use the same DNS name for the authorization check, socket and TLS SNI.
+        host = host.lower().removesuffix(".") if host.isascii() else host
+        if not profile.permits_imap_endpoint(host, port):
+            raise AccountConfigError(
+                f"OAuth IMAP requires one of {', '.join(profile.imap_hosts)} "
+                f"on port {profile.imap_port}"
+            )
 
     return Account(
         key=key,
@@ -138,7 +192,7 @@ def _parse(raw: object) -> Account:
         host=host,
         port=port,
         password_env=password_env if auth == "password" else None,
-        enabled=bool(raw.get("enabled", True)),
+        enabled=enabled,
         auth=auth,
         oauth_provider=provider if auth == "oauth" else None,
         client_id=client_id if auth == "oauth" else None,
@@ -154,7 +208,8 @@ def _broken(index: int, raw: object, error: str) -> BrokenAccount:
         key=key,
         label=str(raw.get("label") or email),
         email=email,
-        enabled=bool(raw.get("enabled", True)),
+        # Report malformed entries unless explicitly disabled.
+        enabled=raw.get("enabled") is not False,
         error=error,
     )
 
@@ -184,15 +239,20 @@ def parse(path: Path, raw: dict) -> Registry:
 
 
 _cache_lock = threading.Lock()
-_cache: tuple[Path, int, Registry] | None = None
+type _ConfigStamp = tuple[int, int, int, int]
+_cache: tuple[Path, _ConfigStamp, Registry] | None = None
+
+
+def _config_stamp(stat: os.stat_result) -> _ConfigStamp:
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
 
 
 def load() -> Registry:
-    """The registry for the current config file, re-read when its mtime changes."""
+    """The registry for the current config file, re-read when it changes."""
     global _cache
     path = config_path()
     try:
-        mtime = path.stat().st_mtime_ns
+        stamp = _config_stamp(path.stat())
     except FileNotFoundError:
         raise ConfigError(
             f"no account config at {path}; copy accounts.example.toml to "
@@ -202,18 +262,20 @@ def load() -> Registry:
     except OSError as e:  # no access, a file where a directory should be, ...
         raise ConfigError(f"cannot read account config {path}: {type(e).__name__}") from None
     with _cache_lock:
-        if _cache is not None and _cache[0] == path and _cache[1] == mtime:
+        if _cache is not None and _cache[0] == path and _cache[1] == stamp:
             return _cache[2]
     try:
         with path.open("rb") as fh:
+            stamp = _config_stamp(os.fstat(fh.fileno()))
             raw = tomllib.load(fh)
-    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
-        raise ConfigError(f"account config {path} is not valid TOML: {e}") from None
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+        # Parser diagnostics can include identifiers copied from the account file.
+        raise ConfigError(f"account config {path} is not valid TOML") from None
     except OSError as e:
         raise ConfigError(f"cannot read account config {path}: {type(e).__name__}") from None
     registry = parse(path, raw)
     with _cache_lock:
-        _cache = (path, mtime, registry)
+        _cache = (path, stamp, registry)
     return registry
 
 

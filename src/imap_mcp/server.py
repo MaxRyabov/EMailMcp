@@ -138,6 +138,8 @@ def _fit(rows: list[dict], errors: list[ErrorEntry], limit_capped: bool) -> List
 
     if _size(result(len(rows), False)) <= RESPONSE_BUDGET:
         return result(len(rows), False)
+    if _size(result(0, True)) > RESPONSE_BUDGET:
+        raise MailError("ошибки аккаунтов превышают лимит ответа; укажите один аккаунт")
     lo, hi = 0, len(rows) - 1  # the largest n that fits
     while lo < hi:
         mid = (lo + hi + 1) // 2
@@ -191,7 +193,7 @@ def _list(
     def op(a: acct.Account, box: MailBox) -> list[dict]:
         name = imap.resolve_folder(box, folder)
         uidvalidity = imap.examine(box, name)
-        uids = search.uids(box, query, since, unread_only)[:limit]
+        uids = search.uids(box, query, since, unread_only, limit=limit)
         return imap.rows(box, a.key, name, uidvalidity, uids)
 
     rows, errors = _collect(key, op)
@@ -287,9 +289,9 @@ def get_email(
     start = validate.integer("offset", offset, 0, validate.OFFSET_MAX)
     size = validate.integer("max_chars", max_chars, 1, validate.MAX_CHARS_MAX)
     account = _account_of(mid)
-    message, whole = pool.run(account, lambda box: imap.fetch_message(box, mid))
+    message, cache_size = pool.run(account, lambda box: imap.fetch_message(box, mid))
     msg = imap.message_header_fields(message, mid)
-    if not whole:
+    if cache_size is None:
         msg.update(
             body=None,
             body_chars=None,
@@ -299,7 +301,7 @@ def get_email(
             note="письмо больше 40 МБ, тело не загружено",
         )
         return msg
-    cache.put(_cache_key(mid), message, message.size_rfc822)
+    cache.put(_cache_key(mid), message, cache_size)
     body = imap.body_text(message)
     msg.update(
         body=body[start : start + size],
@@ -324,10 +326,10 @@ def _whole_message(account: acct.Account, mid: ids.MessageId) -> MailMessage:
     key = _cache_key(mid)
     message = cache.get(key)
     if message is None:
-        message, whole = pool.run(account, lambda box: imap.fetch_message(box, mid))
-        if not whole:
+        message, cache_size = pool.run(account, lambda box: imap.fetch_message(box, mid))
+        if cache_size is None:
             raise MailError("письмо больше 40 МБ, вложения не загружаются")
-        cache.put(key, message, message.size_rfc822)
+        cache.put(key, message, cache_size)
     return message
 
 

@@ -7,9 +7,9 @@ import time
 
 import pytest
 from fakeimap import command_verb
-from fakemail import make_message
+from fakemail import FakeMailSocket, make_message
 
-from imap_mcp import accounts, imap, server
+from imap_mcp import accounts, guard, imap, server, status
 from imap_mcp.auth import CredentialUnavailable, store
 from imap_mcp.guard import ReadOnlyIMAP4_SSL, ReadOnlyViolation
 from imap_mcp.pool import AccountBusy, ConnectionPool, Deadline
@@ -113,6 +113,40 @@ def test_dropped_connection_is_replaced_before_use(mail):
     mail["alpha"].sockets[0].closed = True  # server went away while idle: NOOP fails
     assert server.list_emails(account="alpha")["errors"] == []
     assert len(mail["alpha"].sockets) == 2
+
+
+@pytest.mark.parametrize("kind", ["literal", "lines"])
+def test_oversized_noop_response_drops_connection_without_retry(mail, monkeypatch, kind):
+    if kind == "literal":
+        monkeypatch.setattr(guard, "_MAX_RESPONSE_LITERAL_BYTES", 3)
+        untagged = b"* 1 FETCH (BODY[] {4}\r\ntest)\r\n"
+        error_type = guard.ImapLiteralLimitExceeded
+    else:
+        monkeypatch.setattr(guard, "_MAX_RESPONSE_LINE_BYTES", 128)
+        untagged = b"* 1 EXISTS\r\n" * 12
+        error_type = guard.ImapResponseTooLarge
+    assert server.list_emails(account="alpha")["errors"] == []
+    [sock] = mail["alpha"].sockets
+    monkeypatch.setattr(sock, "UNTAGGED", {b"NOOP": untagged})
+
+    errors = server.list_emails(account="alpha")["errors"]
+
+    [error] = errors
+    assert error["error"].startswith(f"{error_type.__name__}:")
+    assert mail["alpha"].sockets == [sock] and sock.closed
+    assert server.list_emails(account="alpha")["errors"] == []
+    assert len(mail["alpha"].sockets) == 2
+
+
+def test_live_status_reports_oversized_greeting(mail, monkeypatch):
+    monkeypatch.setattr(guard, "_MAX_RESPONSE_LITERAL_BYTES", 3)
+    monkeypatch.setattr(FakeMailSocket, "GREETING", b"* OK {4}\r\ntest\r\n")
+    account = accounts.get_account("alpha")
+
+    assert status.account_status(account, live=True)["status"].startswith(
+        "unreachable: ImapLiteralLimitExceeded"
+    )
+    assert mail["alpha"].sockets[0].closed
 
 
 def test_one_reconnect_on_connection_error(mail, monkeypatch):

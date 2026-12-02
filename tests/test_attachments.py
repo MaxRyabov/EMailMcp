@@ -1,10 +1,12 @@
 """Attachments (spec attachment-text): type by signature, extraction in a child
 process, limits, the message cache and the get_attachment_text tool."""
 
+import io
 import multiprocessing
 import os
 import sys
 import time
+import zipfile
 
 import pytest
 import workers
@@ -83,6 +85,22 @@ def test_zip_declared_for_docx_agrees():
     )
 
 
+def test_docx_filename_in_zip_comment_is_only_a_hint(monkeypatch):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("readme.txt", "Plain ZIP")
+        archive.comment = b"word/document.xml"
+    data = buffer.getvalue()
+    assert attachments.detect(data, OCTET, "archive.zip") == DOCX
+
+    def forbid_read(*args, **kwargs):
+        raise AssertionError("an unrelated ZIP entry was opened")
+
+    monkeypatch.setattr(zipfile.ZipFile, "open", forbid_read)
+    with pytest.raises(_extract_worker.ExtractError, match="parse error: в DOCX нет"):
+        _extract_worker.docx_text(data)
+
+
 def test_concrete_declared_type_against_signature_is_a_mismatch():
     verdict = attachments.check(attachment("logo.png", "image/png", make_pdf(["x"])))
     assert verdict.reason == "type mismatch"
@@ -94,6 +112,8 @@ def test_concrete_declared_type_against_signature_is_a_mismatch():
     [
         ("table.xlsx", OCTET, b"PK\x03\x04....xl/workbook.xml....", attachments.XLSX),
         ("logo.png", "image/png", b"\x89PNG\r\n\x1a\n" + b"\0" * 20, "image/png"),
+        ("fake.pdf", PDF, b"\xff\xd8\xff" + b"\0" * 8, "image/jpeg"),
+        ("fake.pdf", PDF, b"\x01\x02\x03", None),
         ("data.bin", OCTET, b"\x01\x02\x03", None),
         (
             "old.doc",

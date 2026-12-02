@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 from imap_tools import BaseMailBox
 from imap_tools.errors import MailboxLoginError
 
-from ..guard import ReadOnlyMailBox
+from ..guard import ImapResponseTooLarge, ReadOnlyMailBox
 from ..redact import redact, register
 from . import http, store
 from .base import CredentialUnavailable, OfflineStatus, fingerprint
@@ -92,7 +92,9 @@ class OAuthCredential:
         self._now = now or time.time
 
     def _hint(self) -> str:
-        return f"imap-mcp auth {self.account.key}"
+        key = self.account.key
+        account_arg = f"-- {key}" if key.startswith("-") else key
+        return f"imap-mcp auth {account_arg}"
 
     def _status(self, tokens: store.Tokens | None) -> OfflineStatus:
         if tokens is None:
@@ -120,6 +122,8 @@ class OAuthCredential:
             return OfflineStatus("no-credential", hint=str(e))
 
     def login(self, box: BaseMailBox) -> None:
+        if not self.profile.permits_imap_endpoint(box.client.host, box.client.port):
+            raise CredentialUnavailable("config-error", "неразрешённый IMAP-адрес для OAuth")
         # Read on every login: a token from a fresh `imap-mcp auth` applies without a restart.
         try:
             tokens = store.load_tokens(self.account.key)
@@ -179,12 +183,14 @@ class DeviceCode:
 
 
 def _fatal(profile: ProviderProfile, e: http.ProviderError) -> AuthFailed:
-    text = profile.fatal_errors.get(e.code)
-    if text is None:
-        text = f"неизвестный ответ провайдера: {e.code}"
-        if e.description:
-            text += f" ({e.description})"
-    return AuthFailed(text)
+    return AuthFailed(profile.fatal_errors.get(e.code, "неизвестный ответ провайдера OAuth"))
+
+
+def _response_text(response: dict, field: str) -> str:
+    value = response[field]
+    if not isinstance(value, str) or not value.strip() or not value.isprintable():
+        raise ValueError(f"invalid {field}")
+    return value
 
 
 def request_device_code(
@@ -199,18 +205,27 @@ def request_device_code(
     try:
         resp = http.post_form(profile.device_code_url, fields, trace)
         dc = DeviceCode(
-            device_code=str(resp["device_code"]),
-            user_code=str(resp["user_code"]),
-            verification_url=str(resp[profile.verification_url_field]),
-            interval=int(resp.get("interval", 5)),
-            expires_in=int(resp["expires_in"]),
+            device_code=_response_text(resp, "device_code"),
+            user_code=_response_text(resp, "user_code"),
+            verification_url=_response_text(resp, profile.verification_url_field),
+            interval=resp.get("interval", 5),
+            expires_in=resp["expires_in"],
         )
     except http.ProviderError as e:
         raise _fatal(profile, e) from None
     except http.NetworkError as e:
         raise AuthFailed(str(e)) from None
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):
         raise AuthFailed("провайдер вернул неполный ответ на запрос кода устройства") from None
+    if dc.verification_url not in profile.verification_urls:
+        raise AuthFailed("провайдер вернул неизвестный адрес страницы авторизации")
+    if (
+        type(dc.interval) is not int
+        or dc.interval <= 0
+        or type(dc.expires_in) is not int
+        or not 0 < dc.expires_in <= profile.device_code_max_seconds
+    ):
+        raise AuthFailed("провайдер вернул неверный интервал опроса или срок действия кода")
     register(dc.device_code)
     return dc
 
@@ -238,11 +253,15 @@ def poll_token(
     interval = max(dc.interval, 1)
     deadline = clock() + dc.expires_in
     while True:
-        sleep(interval)
+        remaining = deadline - clock()
+        if remaining > 0:
+            sleep(min(interval, remaining))
         if clock() >= deadline:
             raise AuthFailed("код истёк, запустите `imap-mcp auth` заново")
         try:
-            return http.post_form(profile.token_url, fields, trace)
+            return http.post_form(
+                profile.token_url, fields, trace, secret_fields=(profile.device_code_param,)
+            )
         except http.ProviderError as e:
             if e.code not in profile.pending_errors:
                 raise _fatal(profile, e) from None
@@ -256,27 +275,42 @@ def tokens_from_response(profile: ProviderProfile, resp: dict, now: float) -> st
         granted = str(resp["scope"])
         if set(granted.split()) != set(profile.scope.split()):
             raise AuthFailed(
-                f"провайдер выдал права «{granted}» вместо «{profile.scope}», токен не сохранён"
+                f"провайдер выдал права, отличные от «{profile.scope}», токен не сохранён"
             )
     try:
+        access_token = _response_text(resp, "access_token")
+        if any(char.isspace() for char in access_token):
+            raise ValueError("invalid access_token")
+        if _response_text(resp, "token_type").lower() != "bearer":
+            raise ValueError("invalid token_type")
+        lifetime = resp["expires_in"]
+        if type(lifetime) is not int or lifetime <= 0:
+            raise ValueError("invalid expires_in")
+        expires_at = now + lifetime
+        dt.datetime.fromtimestamp(expires_at, dt.UTC)
+        refresh_token = None
+        if resp.get("refresh_token") not in (None, ""):
+            refresh_token = _response_text(resp, "refresh_token")
         tokens = store.Tokens(
-            access_token=str(resp["access_token"]),
-            refresh_token=str(resp["refresh_token"]) if resp.get("refresh_token") else None,
-            expires_at=now + int(resp["expires_in"]),
+            access_token=access_token,
+            refresh_token=refresh_token,
+            expires_at=expires_at,
             obtained_at=now,
             scope=profile.scope,
         )
-    except (KeyError, TypeError, ValueError):
-        raise AuthFailed("ответ провайдера без access_token или expires_in") from None
+    except (KeyError, ValueError, OverflowError, OSError):
+        raise AuthFailed("провайдер вернул неполный или неверный ответ на запрос токена") from None
     register(tokens.access_token, tokens.refresh_token)
     return tokens
 
 
 def trial_login(account: Account, profile: ProviderProfile, token: str, trace: Trace) -> None:
     """Log in with the new token and log out; raises AuthFailed with likely causes."""
+    if not profile.permits_imap_endpoint(account.host, account.port):
+        raise AuthFailed("неразрешённый IMAP-адрес для OAuth")
     try:
         box = ReadOnlyMailBox(account.host, port=account.port, tracer=trace)
-    except (OSError, imaplib.IMAP4.error) as e:
+    except (OSError, imaplib.IMAP4.error, ImapResponseTooLarge) as e:
         raise AuthFailed(
             f"IMAP {account.host}:{account.port} недоступен: {type(e).__name__}"
         ) from None
@@ -359,7 +393,7 @@ def forget(account: Account, out: Callable[[str], None], trace: Trace = None) ->
         out(f"отзыв невозможен без client_secret; {manual}")
     elif tokens is not None:
         try:
-            http.post_form(
+            response = http.post_form(
                 profile.revoke_url,
                 {
                     "access_token": tokens.access_token,
@@ -368,9 +402,20 @@ def forget(account: Account, out: Callable[[str], None], trace: Trace = None) ->
                 },
                 trace,
             )
-            out("токен отозван у провайдера")
-        except (http.ProviderError, http.NetworkError) as e:
+        except http.ProviderError as e:
+            detail = (
+                "unsupported_token_type"
+                if e.code == "unsupported_token_type"
+                else _fatal(profile, e)
+            )
+            out(f"отзыв не удался ({detail}); {manual}")
+        except http.NetworkError as e:
             out(f"отзыв не удался ({e}); {manual}")
+        else:
+            if response.get("status") == "ok":
+                out("токен отозван у провайдера")
+            else:
+                out(f"провайдер не подтвердил отзыв; {manual}")
 
     try:
         deleted = store.delete_tokens(account.key) | store.delete_client_secret(account.key)

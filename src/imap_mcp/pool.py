@@ -21,7 +21,7 @@ from imap_tools.errors import UnexpectedCommandStatusError
 
 from .accounts import Account
 from .auth import CredentialProvider, CredentialUnavailable, credential_for
-from .guard import ReadOnlyMailBox
+from .guard import ImapResponseTooLarge, ReadOnlyMailBox
 from .validate import ArgumentError
 
 T = TypeVar("T")
@@ -188,7 +188,7 @@ class ConnectionPool:
             try:
                 conn.box.client.noop()
                 return conn.box
-            except TimeoutError:
+            except (TimeoutError, ImapResponseTooLarge):
                 self._drop(slot)
                 raise
             except Exception:  # noqa: BLE001 -- a stale connection, open a new one
@@ -196,7 +196,9 @@ class ConnectionPool:
         if deadline.remaining() <= 0:
             raise TimeoutError("deadline exceeded")
         box = ReadOnlyMailBox(
-            account.host, port=account.port, timeout=min(SOCKET_TIMEOUT, deadline.remaining())
+            account.host,
+            port=account.port,
+            timeout=min(SOCKET_TIMEOUT, deadline.remaining()),
         )
         box.client.before_command = deadline
         try:

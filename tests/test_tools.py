@@ -1,14 +1,15 @@
 """The mail tools end to end: server -> pool -> guard -> imaplib -> fake IMAP server."""
 
 import asyncio
+import json
 
 import pytest
 from fakeimap import command_verb
-from fakemail import make_message
+from fakemail import FakeMailSocket, make_message
 from mcp.client import Client
 from mcp.server.mcpserver.exceptions import ToolError
 
-from imap_mcp import accounts, ids, server
+from imap_mcp import accounts, guard, ids, imap, search, server
 
 SEEN = ("\\Seen",)
 
@@ -40,6 +41,40 @@ def test_list_answer_shape_passes_output_schema_with_one_account_down(mail):
     assert out["limit_capped"] is False and out["truncated"] is False
 
 
+@pytest.mark.parametrize("reply", [b"NO [AUTHENTICATIONFAILED]", b"BAD invalid login", b"BYE"])
+def test_tools_hide_password_echo_on_failed_login(mail, monkeypatch, reply):
+    password = 'a"b'
+    escaped = r"a\"b"
+    monkeypatch.setenv("ALPHA_PW", password)
+    original_reply = FakeMailSocket._reply
+
+    def reject_login(socket, cmd):
+        tag, verb = command_verb(cmd)
+        if verb == b"LOGIN":
+            socket.commands.append(cmd)
+            if reply == b"BYE":
+                tag = b"*"
+            socket.inbox += b" ".join((tag, reply, escaped.encode(), password.encode())) + b"\r\n"
+        else:
+            original_reply(socket, cmd)
+
+    monkeypatch.setattr(FakeMailSocket, "_reply", reject_login)
+    if reply == b"BYE":
+        result = call("get_email", {"id": ids.make("alpha", "INBOX", 1, 1)})
+        assert result.is_error
+        error = " ".join(block.text for block in result.content)
+        assert "IMAP LOGIN" in error
+    else:
+        result = call("list_emails", {"account": "alpha"})
+        [entry] = result.structured_content["errors"]
+        error = entry["error"]
+    assert password not in error and escaped not in error
+    if reply.startswith(b"NO"):
+        assert "[AUTHENTICATIONFAILED]" in error
+    assert mail["alpha"].logins() == (2 if reply == b"BYE" else 1)
+    assert all(socket.closed for socket in mail["alpha"].sockets)
+
+
 def test_answer_is_cut_to_the_budget_from_the_oldest(mail):
     for day in range(1, 31):
         mail["alpha"].add(make_message(subject=f"{day:02d} " + "т" * 3000, date=date(day)))
@@ -49,6 +84,18 @@ def test_answer_is_cut_to_the_budget_from_the_oldest(mail):
     days = [r["subject"][:2] for r in out["rows"]]
     assert days[0] == "30" and days == sorted(days, reverse=True)
     assert 0 < len(days) < 30
+
+
+def test_errors_alone_cannot_overflow_the_budget(monkeypatch):
+    oversized = "unreachable " * server.RESPONSE_BUDGET
+    monkeypatch.setattr(
+        server, "_collect", lambda *args: ([], [{"account": "alpha", "error": oversized}])
+    )
+    result = call("list_emails")
+    assert result.is_error
+    text = " ".join(block.text for block in result.content)
+    assert "ошибки аккаунтов превышают лимит ответа" in text
+    assert len(text) < server.RESPONSE_BUDGET
 
 
 def test_all_tools_registered():
@@ -201,6 +248,25 @@ def test_second_pass_budget(mail):
     assert sum(r["snippet"] is not None for r in out["rows"]) == 30
 
 
+def test_second_pass_rejects_underreported_literals_and_preserves_headers(mail, monkeypatch):
+    monkeypatch.setattr(imap, "SNIPPET_BUDGET", 512)
+    alpha = mail["alpha"]
+    alpha.add(make_message(subject="first", text="x" * 200), size=1)
+    alpha.add(make_message(subject="second", text="x" * 200), size=1)
+
+    out = server.list_emails(account="alpha")
+
+    assert out["errors"] == []
+    assert {(r["subject"], r["size"], r["snippet"]) for r in out["rows"]} == {
+        ("first", 1, None),
+        ("second", 1, None),
+    }
+    [original] = alpha.sockets
+    assert original.closed
+    assert server.list_folders(account="alpha")["errors"] == []
+    assert len(alpha.sockets) == 2
+
+
 def test_limit_is_capped(mail):
     for _ in range(105):
         mail["alpha"].add(make_message(text=None, html="<p>x</p>"))
@@ -247,6 +313,21 @@ def test_cyrillic_search_carries_since_and_unread(mail):
         assert b"CHARSET UTF-8 SINCE 1-Oct-2026 UNSEEN " in cmd
 
 
+@pytest.mark.parametrize("query, commands", [("invoice", 1), ("счёт", 3)])
+def test_search_retains_only_the_newest_distinct_uids(mail, query, commands):
+    alpha = mail["alpha"]
+    for i in range(12):
+        alpha.add(make_message(subject=query if i % 2 else "other", text=query))
+    account = accounts.get_account("alpha")
+
+    def op(box):
+        box.folder.set("INBOX", readonly=True)
+        return search.uids(box, query, None, False, limit=3)
+
+    assert mail.pool.run(account, op) == [12, 11, 10]
+    assert len(alpha.searches) == commands
+
+
 def test_ascii_search_is_one_command_without_literal(mail):
     alpha = mail["alpha"]
     alpha.add(make_message(subject="Invoice 42"))
@@ -258,6 +339,44 @@ def test_ascii_search_is_one_command_without_literal(mail):
     assert cmd.endswith(
         b'UID SEARCH CHARSET US-ASCII (OR OR FROM "invoice" SUBJECT "invoice" TEXT "invoice")'
     )
+
+
+@pytest.mark.parametrize("query, bad_uid", [("invoice", b"4294967296"), ("счёт", b"bad")])
+def test_search_reports_invalid_uid_as_an_account_error(mail, monkeypatch, query, bad_uid):
+    monkeypatch.setattr(
+        FakeMailSocket, "_search", lambda self, args: b"* SEARCH 1 " + bad_uid + b"\r\n"
+    )
+    response = server.search_emails(query, account="alpha")
+    assert response["rows"] == [] and response["errors"] == [
+        {"account": "alpha", "error": "сервер вернул недопустимый UID в ответе SEARCH"}
+    ]
+    assert not mail["alpha"].fetches
+
+
+def test_ascii_search_quotes_each_operand(mail):
+    alpha = mail["alpha"]
+    server.search_emails(r'quote " and \ slash (literal)*', account="alpha")
+    [command] = alpha.searches
+    phrase = rb'"quote \" and \\ slash (literal)*"'
+    assert command.endswith(
+        b"UID SEARCH CHARSET US-ASCII (OR OR FROM "
+        + phrase
+        + b" SUBJECT "
+        + phrase
+        + b" TEXT "
+        + phrase
+        + b")"
+    )
+
+
+@pytest.mark.parametrize("limit", [0, -1])
+def test_search_nonpositive_internal_limit_sends_no_search(mail, limit):
+    account = accounts.get_account("alpha")
+    result = mail.pool.run(
+        account, lambda box: search.uids(box, "invoice", None, False, limit=limit)
+    )
+    assert result == []
+    assert not mail["alpha"].searches
 
 
 def test_search_unread_only(mail):
@@ -313,13 +432,55 @@ def test_get_email_html_only(mail):
     assert server.get_email(first_id())["body"] == "Сумма 500"
 
 
+@pytest.mark.parametrize("literal_limit, rejected", [(512, True), (4096, False)])
+def test_get_email_applies_literal_limit_independently_of_reported_size(
+    mail, monkeypatch, literal_limit, rejected
+):
+    monkeypatch.setattr(guard, "_MAX_RESPONSE_LITERAL_BYTES", literal_limit)
+    mailbox = mail["alpha"]
+    stored = mailbox.add(make_message(text="x" * 2048), size=1)
+    message_id = ids.make("alpha", "INBOX", mailbox.folders["INBOX"].uidvalidity, stored.uid)
+
+    result = call("get_email", {"id": message_id})
+
+    [original] = mailbox.sockets
+    assert result.is_error is rejected
+    assert original.closed is rejected
+    if rejected:
+        assert f"{guard.ImapLiteralLimitExceeded.__name__}:" in result.content[0].text
+    else:
+        message = json.loads(result.content[0].text)
+        assert message["body"] == "x" * 2048 and message["size"] == 1
+
+
 def test_get_email_very_large_message(mail):
     mail["alpha"].add(make_message(), size=45 * 1024 * 1024)
-    msg = server.get_email(first_id())
+    result = call("get_email", {"id": first_id()})
+    assert not result.is_error
+    msg = json.loads(result.content[0].text)
     assert msg["body"] is None and msg["attachments"] is None
+    assert msg["body_chars"] is None and msg["next_offset"] is None
+    assert msg["truncated"] is False
     assert msg["note"] == "письмо больше 40 МБ, тело не загружено"
     assert msg["size"] == 45 * 1024 * 1024
     assert not any(b"BODY.PEEK[]" in c for c in mail["alpha"].fetches)
+
+
+@pytest.mark.parametrize("tool", ["get_email", "get_attachment_text"])
+def test_cache_size_uses_downloaded_bytes_when_provider_underreports(mail, monkeypatch, tool):
+    monkeypatch.setattr(server.cache, "max_bytes", 512)
+    mailbox = mail["alpha"]
+    stored = mailbox.add(
+        make_message(text="x" * 2048, attachments=[("sample.txt", "text/plain", b"text", False)]),
+        size=1,
+    )
+    validity = mailbox.folders["INBOX"].uidvalidity
+    params = {"id": ids.make("alpha", "INBOX", validity, stored.uid)}
+    if tool == "get_attachment_text":
+        params["index"] = 0
+
+    assert not call(tool, params).is_error
+    assert server.cache.get(("alpha", "INBOX", validity, stored.uid)) is None
 
 
 def test_get_email_attachment_metadata(mail):

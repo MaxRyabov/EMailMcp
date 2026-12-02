@@ -118,6 +118,23 @@ def test_status_offline_opens_no_sockets(no_network, monkeypatch, capsys):
     assert "off: disabled" in out
 
 
+@pytest.mark.parametrize("key", ["--help", "--trace"])
+def test_status_auth_hint_works_for_keys_that_look_like_cli_options(
+    config, monkeypatch, no_network, capsys, key
+):
+    config.write_text(CONFIG.replace('key = "yandex"', f'key = "{key}"'), encoding="utf-8")
+    authorized = []
+    monkeypatch.setattr(
+        oauth, "authorize", lambda account, *args, **kwargs: authorized.append(account.key)
+    )
+
+    assert cli.main(["status", "--offline"]) == 0
+    output = capsys.readouterr().out
+    command = output.split("`")[1]
+    assert cli.main(command.split()[1:]) == 0
+    assert authorized == [key]
+
+
 def test_status_live_logs_in(sockets, monkeypatch, capsys):
     monkeypatch.setenv("WORK_PW", "pw")
     assert cli.main(["status"]) == 0

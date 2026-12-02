@@ -146,7 +146,7 @@
 
 ## 6. Живая проверка, рабочее место и документация
 
-- [ ] 6.1 `probe.py` и `verify-readonly` (D16):
+- [x] 6.1 `probe.py` и `verify-readonly` (D16):
   - ленивый импорт;
   - пробы `CREATE` и `UID STORE +FLAGS.SILENT (\Seen)`;
   - `PERMANENTFLAGS`;
@@ -165,7 +165,7 @@
 
   В `RUN.md` записать: нужен ли `client_secret`, `expires_in`, форму `AUTHENTICATE` по трассировке. Норма: код 0, `imap-mcp status` (с реальным входом) показывает `ok`.
 - [ ] 6.3 **Вручную, пользователь:** `imap-mcp verify-readonly yandex --trace`. Норма: код 0. Ответы сервера и перечень проверенного записать в `RUN.md`. При коде 1 — запись в README о том, какие операции защищает только код.
-- [ ] 6.4 Шаблон `examples/claude-mail-workspace/` (D19):
+- [x] 6.4 Шаблон `examples/claude-mail-workspace/` (D19):
   - `dontAsk` + allow `mcp__imap-mcp__*` + deny вторым слоем;
   - `disableClaudeAiConnectors`;
   - `.mcp.json` с `timeout`;
@@ -186,4 +186,4 @@
   - что делать при `reauth-required`.
 
   В README — раздел о способах входа, вложениях и остаточных рисках (искажённые выводы, «белый на белом», непроверенные `APPEND` и `COPY`).
-- [ ] 6.7 Финальная проверка: `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .` зелёные на 3.12 и 3.14; `openspec validate add-yandex-oauth-readonly --strict` без ошибок.
+- [x] 6.7 Финальная проверка: `uv run pytest`, `uv run ruff check .`, `uv run ruff format --check .` зелёные на 3.12 и 3.14; `openspec validate add-yandex-oauth-readonly --strict` без ошибок.

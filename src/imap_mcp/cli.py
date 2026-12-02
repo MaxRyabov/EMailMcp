@@ -36,17 +36,31 @@ def _parser() -> argparse.ArgumentParser:
     forget = sub.add_parser("forget", help="revoke and delete an account's OAuth tokens")
     forget.add_argument("account")
     forget.add_argument("--trace", action="store_true", help="print HTTP to stderr")
+    verify = sub.add_parser("verify-readonly", help="check the provider's IMAP write restrictions")
+    verify.add_argument("account")
+    verify.add_argument(
+        "--yes",
+        action="store_true",
+        help="confirm permission and exclusive access to a test or controlled mailbox",
+    )
+    verify.add_argument("--trace", action="store_true", help="print redacted IMAP to stderr")
     return parser
 
 
-def _oauth_account(key: str) -> acct.Account | None:
+def _account(key: str) -> acct.Account | None:
     try:
-        account = acct.get_account(key)
+        return acct.get_account(key)
     except (acct.ConfigError, acct.AccountConfigError) as e:
         _err(str(e))
         return None
     except KeyError as e:
         _err(str(e.args[0]) if e.args else f"unknown account {key!r}")
+        return None
+
+
+def _oauth_account(key: str) -> acct.Account | None:
+    account = _account(key)
+    if account is None:
         return None
     if account.auth != "oauth":
         _err(
@@ -105,6 +119,18 @@ def cmd_status(offline: bool) -> int:
     return 0
 
 
+def cmd_verify_readonly(key: str, yes: bool, trace: bool) -> int:
+    from .probe import verify_readonly
+
+    account = _account(key)
+    if account is None:
+        return 2
+    if not account.enabled:
+        _err(f"аккаунт {key} выключен")
+        return 2
+    return verify_readonly(account, yes=yes, out=_out, trace=_err if trace else None)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
@@ -117,6 +143,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_auth(args.account, args.trace)
         if args.command == "forget":
             return cmd_forget(args.account, args.trace)
+        if args.command == "verify-readonly":
+            return cmd_verify_readonly(args.account, args.yes, args.trace)
         return cmd_status(args.offline)
     except KeyboardInterrupt:
         if args.command == "auth":

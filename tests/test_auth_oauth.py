@@ -10,7 +10,9 @@ import base64
 import dataclasses
 import datetime as dt
 import re
+import ssl
 import time
+import urllib.parse
 from types import SimpleNamespace
 
 import keyring
@@ -19,10 +21,11 @@ from fakehttp import FakeOpener, reply
 from fakeimap import FakeSocket, verbs
 from keyring.backends import fail
 
-from imap_mcp import accounts, imap
+from imap_mcp import accounts, guard, imap
 from imap_mcp.auth import CredentialUnavailable, http, oauth, store
 from imap_mcp.auth.profiles import PROVIDERS, YANDEX
-from imap_mcp.guard import ReadOnlyMailBox
+from imap_mcp.guard import ReadOnlyIMAP4_SSL, ReadOnlyMailBox
+from imap_mcp.pool import ConnectionPool
 
 DEVICE_CODE_RESPONSE = {
     "device_code": "4c57a2e0b5e74d2f9d3b8f1a2c3d4e5f",
@@ -216,6 +219,94 @@ def test_slow_down_adds_five_seconds(account, opener, sockets):
     assert clock.sleeps == [5, 10, 10]
 
 
+def test_slow_down_stops_waiting_at_device_code_expiry(account, opener):
+    opener.script[YANDEX.device_code_url] = [reply(200, dict(DEVICE_CODE_RESPONSE, expires_in=7))]
+    opener.script[YANDEX.token_url] = [reply(400, {"error": "slow_down"})]
+    clock = Clock()
+    dc = oauth.request_device_code(YANDEX, account)
+
+    with pytest.raises(oauth.AuthFailed, match="код истёк"):
+        oauth.poll_token(YANDEX, account, None, dc, sleep=clock.sleep, clock=clock)
+
+    assert clock.sleeps == [5, 2]
+    assert len(opener.fields(YANDEX.token_url)) == 1
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("interval", 0),
+        ("interval", -1),
+        ("interval", 1.5),
+        ("interval", True),
+        ("interval", "5"),
+        ("expires_in", 0),
+        ("expires_in", 601),
+        ("expires_in", 300.5),
+    ],
+)
+def test_invalid_device_code_timing_is_rejected(account, opener, field, value):
+    response = {**DEVICE_CODE_RESPONSE, field: value}
+    opener.script[YANDEX.device_code_url] = [reply(200, response)]
+
+    with pytest.raises(oauth.AuthFailed, match="неверный интервал опроса или срок действия кода"):
+        oauth.request_device_code(YANDEX, account)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("device_code", None),
+        ("user_code", ""),
+        ("verification_url", {"url": "https://oauth.yandex.ru/device"}),
+        ("user_code", "code\x1b[0m"),
+    ],
+)
+def test_invalid_device_code_fields_abort_before_polling(account, opener, field, value):
+    response = {**DEVICE_CODE_RESPONSE, field: value}
+    opener.script[YANDEX.device_code_url] = [reply(200, response)]
+    output = []
+
+    with pytest.raises(oauth.AuthFailed, match="неполный ответ на запрос кода устройства"):
+        oauth.authorize(account, output.append)
+
+    assert output == []
+    assert not opener.fields(YANDEX.token_url)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("access_token", ""),
+        ("access_token", None),
+        ("access_token", " leading-space"),
+        ("access_token", "internal space"),
+        ("access_token", "trailing-space "),
+        ("refresh_token", ["token"]),
+        ("token_type", "other"),
+        ("token_type", None),
+        ("expires_in", 0),
+        pytest.param("expires_in", 10**400, id="expires-in-out-of-range"),
+        ("expires_in", 1.5),
+    ],
+)
+def test_invalid_token_response_aborts_before_imap(account, opener, sockets, field, value):
+    response = {**TOKEN_RESPONSE, field: value}
+
+    with pytest.raises(oauth.AuthFailed, match="неполный или неверный ответ на запрос токена"):
+        authorize(account, opener, reply(200, response))
+
+    assert sockets == []
+    assert store.load_tokens(account.key) is None
+
+
+def test_empty_optional_refresh_token_does_not_prevent_authorization(account, opener, sockets):
+    authorize(account, opener, reply(200, dict(TOKEN_RESPONSE, refresh_token="")))
+
+    assert store.load_tokens(account.key).refresh_token is None
+    assert len(sockets) == 1
+
+
 @pytest.mark.parametrize(
     "code, text",
     [
@@ -236,15 +327,34 @@ def test_fatal_provider_errors(account, opener, sockets, code, text):
 
 
 def test_unknown_error_code_is_fatal(account, opener, sockets):
-    weird = reply(400, {"error": "weird_new_code", "error_description": "Something new"})
+    weird = reply(400, {"error": "weird_new_code", "error_description": "encoded%2Fexample"})
     with pytest.raises(oauth.AuthFailed) as e:
         authorize(account, opener, weird)
-    assert str(e.value) == "неизвестный ответ провайдера: weird_new_code (Something new)"
+    assert str(e.value) == "неизвестный ответ провайдера OAuth"
 
 
-def test_narrower_scope_is_not_saved(account, opener, sockets):
-    granted = dict(TOKEN_RESPONSE, scope="login:email")
-    with pytest.raises(oauth.AuthFailed, match="login:email"):
+@pytest.mark.parametrize(
+    "address",
+    [
+        "http://oauth.yandex.ru/device",
+        "https://login.example.invalid/device",
+        "https://oauth.yandex.ru/device?continue=elsewhere",
+    ],
+)
+def test_device_code_rejects_unexpected_verification_address(account, opener, address):
+    opener.script[YANDEX.device_code_url] = [
+        reply(200, dict(DEVICE_CODE_RESPONSE, verification_url=address))
+    ]
+    lines = []
+    with pytest.raises(oauth.AuthFailed, match="неизвестный адрес страницы авторизации"):
+        oauth.authorize(account, lines.append)
+    assert lines == [] and len(opener.requests) == 1
+
+
+@pytest.mark.parametrize("scope", ["login:email", "mail:imap_ro mail:imap_full"])
+def test_different_scope_is_not_saved(account, opener, sockets, scope):
+    granted = dict(TOKEN_RESPONSE, scope=scope)
+    with pytest.raises(oauth.AuthFailed, match="токен не сохранён"):
         authorize(account, opener, reply(200, granted))
     assert store.load_tokens("yandex") is None
     assert sockets == []
@@ -316,6 +426,81 @@ def test_trace_shows_http_and_imap_without_secrets(account, opener, sockets):
         assert secret not in joined
 
 
+def test_trace_masks_device_code_after_form_encoding(account, opener):
+    code = "device+code/with=reserved chars"
+    response = {**DEVICE_CODE_RESPONSE, "device_code": code}
+    opener.script[YANDEX.device_code_url] = [reply(200, response)]
+    opener.script[YANDEX.token_url] = [reply(200, TOKEN_RESPONSE)]
+    clock = Clock()
+    lines = []
+
+    device = oauth.request_device_code(YANDEX, account, lines.append)
+    oauth.poll_token(
+        YANDEX, account, None, device, trace=lines.append, sleep=clock.sleep, clock=clock
+    )
+
+    assert opener.fields(YANDEX.token_url)[0]["code"] == code
+    assert any("grant_type=device_code&code=***" in line for line in lines)
+    joined = "\n".join(lines)
+    assert code not in joined
+    assert urllib.parse.quote_plus(code) not in joined
+
+
+def test_oauth_trial_and_read_connections_verify_tls(account, opener, sockets, monkeypatch):
+    open_fake_socket = ReadOnlyIMAP4_SSL._create_socket
+    verification = []
+
+    def create_socket(client, timeout):
+        context = client.ssl_context
+        verification.append((context.verify_mode, context.check_hostname))
+        return open_fake_socket(client, timeout)
+
+    monkeypatch.setattr(ReadOnlyIMAP4_SSL, "_create_socket", create_socket)
+    authorize(account, opener, reply(200, TOKEN_RESPONSE))
+    with imap.open_box(account):
+        pass
+    pool = ConnectionPool(janitor=False)
+    try:
+        pool.run(account, lambda box: None)
+    finally:
+        pool.close_all()
+    assert verification == [(ssl.CERT_REQUIRED, True)] * 3
+
+
+def test_failed_certificate_check_aborts_oauth_trial_without_saving(account, opener, monkeypatch):
+    def reject_certificate(client, timeout):
+        raise ssl.SSLCertVerificationError("untrusted certificate")
+
+    monkeypatch.setattr(ReadOnlyIMAP4_SSL, "_create_socket", reject_certificate)
+    with pytest.raises(oauth.AuthFailed, match="SSLCertVerificationError"):
+        authorize(account, opener, reply(200, TOKEN_RESPONSE))
+    assert store.load_tokens(account.key) is None
+
+
+def test_oversized_greeting_aborts_oauth_without_saving(account, opener, sockets, monkeypatch):
+    monkeypatch.setattr(guard, "_MAX_RESPONSE_LITERAL_BYTES", 1)
+    monkeypatch.setattr(FakeSocket, "GREETING", b"* OK {2}\r\nab\r\n")
+
+    with pytest.raises(oauth.AuthFailed, match=guard.ImapLiteralLimitExceeded.__name__):
+        authorize(account, opener, reply(200, TOKEN_RESPONSE))
+
+    assert sockets[-1].closed
+    assert b"AUTHENTICATE" not in verbs(sockets[-1])
+    assert store.load_tokens(account.key) is None
+
+
+def test_oauth_login_refuses_a_mailbox_at_another_host(account, sockets):
+    store_tokens(1)
+    box = ReadOnlyMailBox("mail.example.invalid")
+    try:
+        with pytest.raises(CredentialUnavailable, match="неразрешённый IMAP-адрес") as error:
+            oauth.OAuthCredential(account).login(box)
+        assert error.value.status == "config-error"
+        assert b"AUTHENTICATE" not in verbs(sockets[-1])
+    finally:
+        box.logout()
+
+
 # --- XOAUTH2 in one line (3.9) ------------------------------------------------------
 
 
@@ -350,6 +535,13 @@ def test_not_authorized_yet_is_no_credential(account, opener):
     assert st.status == "no-credential"
     assert "imap-mcp auth yandex" in st.hint
     assert opener.requests == []
+
+
+def test_unavailable_keyring_status_reports_storage_fault(account):
+    keyring.set_keyring(fail.Keyring())
+    status = oauth.OAuthCredential(account).offline_status()
+    assert status.status == "no-credential"
+    assert "хранилище секретов недоступно" in status.hint
 
 
 def test_token_expiring_in_20_days_warns_but_works(account, sockets):
@@ -451,6 +643,21 @@ def test_forget_failed_revoke_still_deletes(account, opener, memory_keyring):
     out = []
     oauth.forget(account, out.append)
     assert "отзыв не удался" in out[0] and "unsupported_token_type" in out[0]
+    assert memory_keyring.data == {}
+
+
+@pytest.mark.parametrize("response", [{}, {"status": "error"}])
+def test_forget_does_not_claim_success_without_provider_confirmation(
+    account, opener, memory_keyring, response
+):
+    store_tokens(100)
+    store.save_client_secret("yandex", "client-secret-value")
+    opener.script[YANDEX.revoke_url] = [reply(200, response)]
+    out = []
+    oauth.forget(account, out.append)
+    assert "провайдер не подтвердил отзыв" in out[0]
+    assert "https://id.yandex.ru/personal/data-access" in out[0]
+    assert "токен отозван у провайдера" not in out
     assert memory_keyring.data == {}
 
 

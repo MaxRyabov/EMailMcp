@@ -14,12 +14,18 @@ from __future__ import annotations
 
 import imaplib
 import re
-from collections.abc import Callable
-from contextlib import suppress
+import ssl
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
+from types import MethodType
 
 from imap_tools import MailBox
 
-from .redact import redact
+from ._imap_trace import TracedIMAP4_SSL, default_imap_tls_context
+
+_SOCKET_TIMEOUT = 30
+_MAX_RESPONSE_LITERAL_BYTES = 40 * 1024 * 1024
+_MAX_RESPONSE_LINE_BYTES = 8 * 1024 * 1024
 
 # Commands allowed regardless of the selected folder.
 _SESSION_COMMANDS = frozenset(
@@ -65,7 +71,15 @@ class ReadOnlyViolation(Exception):
         self.reason = reason
 
 
-class ReadOnlyIMAP4_SSL(imaplib.IMAP4_SSL):  # noqa: N801 -- mirrors imaplib.IMAP4_SSL
+class ImapResponseTooLarge(Exception):
+    """The server exceeded a response size limit; the connection is unusable."""
+
+
+class ImapLiteralLimitExceeded(ImapResponseTooLarge):
+    """The cumulative literal length declared by the server exceeded the limit."""
+
+
+class ReadOnlyIMAP4_SSL(TracedIMAP4_SSL):  # noqa: N801 -- mirrors imaplib.IMAP4_SSL
     """IMAP4_SSL that only lets read-only commands reach the socket."""
 
     # Class defaults: _command runs from IMAP4.__init__ before instance attrs exist.
@@ -74,22 +88,65 @@ class ReadOnlyIMAP4_SSL(imaplib.IMAP4_SSL):  # noqa: N801 -- mirrors imaplib.IMA
     # If it raises, the command is not sent and the connection is not reused.
     before_command: Callable[[imaplib.IMAP4], None] | None = None
 
-    def __init__(self, *args, tracer: Callable[[str], None] | None = None, **kwargs):
-        # Set before super().__init__, which already reads the greeting.
-        self.tracer = tracer
-        super().__init__(*args, **kwargs)
+    def __init__(
+        self,
+        host: str = "",
+        port: int = imaplib.IMAP4_SSL_PORT,
+        ssl_context: ssl.SSLContext | None = None,
+        timeout: float | None = _SOCKET_TIMEOUT,
+        *,
+        tracer: Callable[[str], None] | None = None,
+    ):
+        if ssl_context is None:
+            ssl_context = default_imap_tls_context()
+        if ssl_context.verify_mode != ssl.CERT_REQUIRED or not ssl_context.check_hostname:
+            raise ValueError("IMAP requires certificate and hostname verification")
+        if ssl_context.minimum_version < ssl.TLSVersion.TLSv1_2:
+            raise ValueError("IMAP requires a minimum protocol version of TLS 1.2")
+        self._response_literal_bytes = 0
+        self._response_line_bytes = 0
+        self._literal_limit = _MAX_RESPONSE_LITERAL_BYTES
+        super().__init__(host, port, ssl_context=ssl_context, timeout=timeout, tracer=tracer)
 
-    # --trace: the IMAP exchange as it is on the wire, secrets redacted.
-    def send(self, data):
-        if self.tracer:
-            text = bytes(data).decode("utf-8", "replace").rstrip("\r\n")
-            self.tracer(redact(f"IMAP > {text}"))
-        return super().send(data)
+    @contextmanager
+    def limit_response_literals(self, limit: int) -> Iterator[None]:
+        """Apply a smaller literal budget to commands in this scope."""
+        previous = self._literal_limit
+        self._literal_limit = min(limit, previous)
+        try:
+            yield
+        finally:
+            self._literal_limit = previous
 
-    def _get_line(self):
-        line = super()._get_line()
-        if self.tracer:
-            self.tracer(redact(f"IMAP < {line.decode('utf-8', 'replace')}"))
+    def read(self, size: int) -> bytes:
+        # imaplib calls read(size) after parsing a literal's declared size,
+        # before consuming its contents. RFC822.SIZE is checked separately.
+        if size > self._literal_limit - self._response_literal_bytes:
+            self._fail()
+            raise ImapLiteralLimitExceeded(
+                f"литералы ответа IMAP превышают лимит {self._literal_limit} байт"
+            )
+        self._response_literal_bytes += size
+        return super().read(size)
+
+    @property
+    def response_literal_bytes(self) -> int:
+        """Literal bytes consumed by the most recent command."""
+        return self._response_literal_bytes
+
+    def readline(self) -> bytes:
+        try:
+            # imaplib already limits the size of an individual line.
+            line = super().readline()
+        except imaplib.IMAP4.error:
+            self._fail()
+            raise ImapResponseTooLarge("строка ответа IMAP превышает допустимую длину") from None
+        self._response_line_bytes += len(line)
+        if self._response_line_bytes > _MAX_RESPONSE_LINE_BYTES:
+            self._fail()
+            raise ImapResponseTooLarge(
+                f"строки ответа IMAP превышают лимит {_MAX_RESPONSE_LINE_BYTES} байт"
+            )
         return line
 
     def _command(self, name, *args):
@@ -107,6 +164,8 @@ class ReadOnlyIMAP4_SSL(imaplib.IMAP4_SSL):  # noqa: N801 -- mirrors imaplib.IMA
             except BaseException:
                 self._fail()
                 raise
+        self._response_literal_bytes = 0
+        self._response_line_bytes = 0
         return super()._command(name, *args)
 
     def _check(self, name, args) -> None:
@@ -142,8 +201,13 @@ class ReadOnlyIMAP4_SSL(imaplib.IMAP4_SSL):  # noqa: N801 -- mirrors imaplib.IMA
         literal = self.literal
         if literal is not None:
             if callable(literal):
-                if name != "AUTHENTICATE":
-                    raise ReadOnlyViolation(command, "callable literal outside AUTHENTICATE")
+                if not (
+                    name == "AUTHENTICATE"
+                    and isinstance(literal, MethodType)
+                    and literal.__func__ is imaplib._Authenticator.process
+                    and type(literal.__self__) is imaplib._Authenticator
+                ):
+                    raise ReadOnlyViolation(command, "callable literal requires SASL encoding")
             elif not isinstance(literal, bytes | bytearray):
                 kind = type(literal).__name__
                 raise ReadOnlyViolation(command, f"unexpected literal type {kind}")
@@ -198,9 +262,9 @@ class ReadOnlyMailBox(MailBox):
     def __init__(
         self,
         host: str = "",
-        port: int = 993,
-        timeout: float = 30,
-        ssl_context=None,
+        port: int = imaplib.IMAP4_SSL_PORT,
+        timeout: float = _SOCKET_TIMEOUT,
+        ssl_context: ssl.SSLContext | None = None,
         tracer: Callable[[str], None] | None = None,
     ):
         self._tracer = tracer

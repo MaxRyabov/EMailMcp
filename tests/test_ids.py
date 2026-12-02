@@ -21,6 +21,15 @@ def test_longest_folder_name_round_trips():
     assert ids.parse(ids.make("alpha", folder, 7, 42)).folder == folder
 
 
+def test_oversized_folder_segment_is_rejected_before_base64_decode(monkeypatch):
+    def forbid_decode(_encoded):
+        pytest.fail("oversized folder must not reach the base64 decoder")
+
+    monkeypatch.setattr(ids.base64, "urlsafe_b64decode", forbid_decode)
+    with pytest.raises(ArgumentError, match="неверный формат id"):
+        ids.parse(f"v1.alpha.{'a' * 2668}.7.42")
+
+
 @pytest.mark.parametrize(
     "bad",
     [
