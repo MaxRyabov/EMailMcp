@@ -22,6 +22,8 @@ the selected backend with
 A chain can include plaintext storage from `keyrings.alt`. A headless Linux
 session needs access to a credential service. Select a protected backend if
 the command reports a standalone plaintext backend, such as `PlaintextKeyring`.
+OAuth writes to the selected backend. A write failure stops authorization
+with a storage error, and a writable plaintext backend stores tokens in plaintext.
 [Keyring backend setup](https://keyring.readthedocs.io/en/latest/)
 
 ## Why IMAP
@@ -152,6 +154,7 @@ the [VS Code setup instructions](docs/yandex-setup.ru.md#подключите-cl
 
 Run `uv sync --locked` in the project directory before supplying mailbox
 passwords to the client. The launch command uses the prepared environment.
+Run the same sync command again after updating the checkout or its dependencies.
 
 ```sh
 claude mcp add imap -- uv run --no-sync --directory /path/to/EMailMcp imap-mcp
@@ -260,11 +263,13 @@ Dates use ISO format. Pass `since` as `YYYY-MM-DD`.
 
 The MCP server enforces read-only access in code for both password and OAuth
 accounts. Yandex documents `mail:imap_ro` as the scope for reading mail.
+Use a test mailbox or a mailbox you can control exclusively for the run.
 To measure the provider's enforcement on a particular mailbox, the owner can
-run `uv run imap-mcp verify-readonly yandex --trace` separately. After confirmation,
-it tries to create a uniquely named folder and to set `\Seen` on an already-read
-message. It attempts to remove the temporary folder on exit and reports the name
-if cleanup fails. A separate client runs the probes, outside the MCP server.
+run `uv run imap-mcp verify-readonly yandex --trace` separately. The command
+asks for confirmation before trying to create a uniquely named folder and
+set `\Seen` on an already-read message. It attempts to remove the temporary
+folder on exit and reports the name if cleanup fails. A separate client runs
+the probes, outside the MCP server.
 The trace masks credentials. It can still contain mailbox details such as folder
 names, message UIDs and server replies. Share only anonymized outcomes.
 
@@ -273,7 +278,6 @@ folder name collision and either a refusal of `UID STORE` or a `NO` reply
 to `SELECT INBOX`. In the latter case the command
 reports `UID STORE` as untested. Check the per-command results for probe
 coverage and keep in mind that these replies can have several causes.
-Use a test mailbox or a mailbox you can control exclusively for the run.
 `SELECT` and `STORE` can affect server metadata, and
 other sessions can change the flag between the search and the probe.
 Code 1 names the operations the provider answered with a tagged `OK`. For those

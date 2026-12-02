@@ -132,6 +132,9 @@ def _parse(raw: object) -> Account:
         )
     if field := _inline_credential_field(raw):
         raise AccountConfigError(f"{field} is not allowed: keep secrets outside accounts.toml")
+    enabled = raw.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise AccountConfigError("enabled must be a boolean")
     auth = raw.get("auth", "password")
     if auth not in AUTH_METHODS:
         expected = ", ".join(AUTH_METHODS)
@@ -180,7 +183,7 @@ def _parse(raw: object) -> Account:
         host=host,
         port=port,
         password_env=password_env if auth == "password" else None,
-        enabled=bool(raw.get("enabled", True)),
+        enabled=enabled,
         auth=auth,
         oauth_provider=provider if auth == "oauth" else None,
         client_id=client_id if auth == "oauth" else None,
@@ -196,7 +199,8 @@ def _broken(index: int, raw: object, error: str) -> BrokenAccount:
         key=key,
         label=str(raw.get("label") or email),
         email=email,
-        enabled=bool(raw.get("enabled", True)),
+        # Report malformed entries unless explicitly disabled.
+        enabled=raw.get("enabled") is not False,
         error=error,
     )
 
