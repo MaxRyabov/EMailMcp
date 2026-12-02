@@ -255,6 +255,9 @@ The process gets a memory limit: a Job Object of 1 GiB on Windows, `RLIMIT_AS` o
 not enforce `RLIMIT_AS`. On all platforms, the worker rejects results over
 16,777,216 characters and the server accepts at most 64 MiB from the worker.
 DOCX parts are capped at 50 MiB unpacked and parsed without DTDs or entities.
+The worker runs with the same OS user and inherits the server's environment.
+These limits contain resource use. Keep `op.env` limited to secrets used by
+`imap-mcp`.
 The process keeps up to two downloaded messages in memory for five minutes,
 keyed by message ID. A message that exceeds 25 MiB is skipped by the cache.
 

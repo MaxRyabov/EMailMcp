@@ -190,6 +190,18 @@ def test_missing_or_invalid_auth_fields(write_config, entry, error):
     assert broken(accounts.load())["y"].startswith(error)
 
 
+@pytest.mark.parametrize("provider", ['["yandex"]', '{ name = "yandex" }'])
+def test_non_string_oauth_provider_does_not_break_other_accounts(write_config, provider):
+    write_config(
+        UPSTREAM
+        + '\n[[account]]\nkey = "y"\nemail = "me@yandex.ru"\nauth = "oauth"\n'
+        + f'oauth_provider = {provider}\nclient_id = "c"\n'
+    )
+    registry = accounts.load()
+    assert broken(registry)["y"] == "config-error: oauth_provider must be a string"
+    assert accounts.get_account("work").auth == "password"
+
+
 @pytest.mark.parametrize(
     "field",
     [

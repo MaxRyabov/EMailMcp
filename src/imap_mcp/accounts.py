@@ -148,8 +148,10 @@ def _parse(raw: object) -> Account:
     client_id = raw.get("client_id")
     password_env = raw.get("password_env")
     if auth == "oauth":
-        if not provider:
+        if provider is None or provider == "":
             raise AccountConfigError("missing oauth_provider")
+        if not isinstance(provider, str):
+            raise AccountConfigError("oauth_provider must be a string")
         if provider not in PROVIDERS:
             raise AccountConfigError(
                 f"unknown oauth_provider {provider!r}, supported: {', '.join(sorted(PROVIDERS))}"
