@@ -206,8 +206,8 @@ def request_device_code(
             device_code=_response_text(resp, "device_code"),
             user_code=_response_text(resp, "user_code"),
             verification_url=_response_text(resp, profile.verification_url_field),
-            interval=int(resp.get("interval", 5)),
-            expires_in=int(resp["expires_in"]),
+            interval=resp.get("interval", 5),
+            expires_in=resp["expires_in"],
         )
     except http.ProviderError as e:
         raise _fatal(profile, e) from None
@@ -217,7 +217,12 @@ def request_device_code(
         raise AuthFailed("провайдер вернул неполный ответ на запрос кода устройства") from None
     if dc.verification_url not in profile.verification_urls:
         raise AuthFailed("провайдер вернул неизвестный адрес страницы авторизации")
-    if dc.interval <= 0 or not 0 < dc.expires_in <= profile.device_code_max_seconds:
+    if (
+        type(dc.interval) is not int
+        or dc.interval <= 0
+        or type(dc.expires_in) is not int
+        or not 0 < dc.expires_in <= profile.device_code_max_seconds
+    ):
         raise AuthFailed("провайдер вернул неверный интервал опроса или срок действия кода")
     register(dc.device_code)
     return dc
@@ -279,9 +284,9 @@ def tokens_from_response(profile: ProviderProfile, resp: dict, now: float) -> st
             raise ValueError("invalid expires_in")
         expires_at = now + lifetime
         dt.datetime.fromtimestamp(expires_at, dt.UTC)
-        refresh_token = (
-            _response_text(resp, "refresh_token") if resp.get("refresh_token") is not None else None
-        )
+        refresh_token = None
+        if resp.get("refresh_token") not in (None, ""):
+            refresh_token = _response_text(resp, "refresh_token")
         tokens = store.Tokens(
             access_token=access_token,
             refresh_token=refresh_token,

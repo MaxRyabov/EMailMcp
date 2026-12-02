@@ -233,7 +233,17 @@ def test_slow_down_stops_waiting_at_device_code_expiry(account, opener):
 
 
 @pytest.mark.parametrize(
-    ("field", "value"), [("interval", 0), ("interval", -1), ("expires_in", 0), ("expires_in", 601)]
+    ("field", "value"),
+    [
+        ("interval", 0),
+        ("interval", -1),
+        ("interval", 1.5),
+        ("interval", True),
+        ("interval", "5"),
+        ("expires_in", 0),
+        ("expires_in", 601),
+        ("expires_in", 300.5),
+    ],
 )
 def test_invalid_device_code_timing_is_rejected(account, opener, field, value):
     response = {**DEVICE_CODE_RESPONSE, field: value}
@@ -285,6 +295,13 @@ def test_invalid_token_response_aborts_before_imap(account, opener, sockets, fie
 
     assert sockets == []
     assert store.load_tokens(account.key) is None
+
+
+def test_empty_optional_refresh_token_does_not_prevent_authorization(account, opener, sockets):
+    authorize(account, opener, reply(200, dict(TOKEN_RESPONSE, refresh_token="")))
+
+    assert store.load_tokens(account.key).refresh_token is None
+    assert len(sockets) == 1
 
 
 @pytest.mark.parametrize(

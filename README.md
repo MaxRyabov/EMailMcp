@@ -51,7 +51,8 @@ $EDITOR accounts.toml           # add your accounts
 )
 ```
 
-The prompt supplies a password to this one launch. For regular use, register
+The prompt supplies a password to this one launch. The server waits silently
+for MCP requests on stdin. Press Ctrl+C to stop the example, then register
 the server with your MCP client. If the client starts the server for a password
 account, use a secret manager to supply `PERSONAL_IMAP_PASSWORD` to that launch.
 See [Passwords](#passwords) below.
