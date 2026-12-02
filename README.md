@@ -36,10 +36,12 @@ Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 
 ```bash
 (
+  unset PERSONAL_IMAP_PASSWORD || exit 1
   git clone https://github.com/MaxRyabov/EMailMcp || exit 1
   cd EMailMcp || exit 1
   cp accounts.example.toml accounts.toml || exit 1
   "${EDITOR:-vi}" accounts.toml || exit 1   # add your accounts
+  uv sync --locked || exit 1
   printf 'IMAP app password: '
   IFS= read -rs PERSONAL_IMAP_PASSWORD || exit 1
   printf '\n'
@@ -47,7 +49,7 @@ Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/).
     printf 'Enter an app password to start this example.\n' >&2
     exit 1
   fi
-  PERSONAL_IMAP_PASSWORD="$PERSONAL_IMAP_PASSWORD" uv run --locked imap-mcp
+  PERSONAL_IMAP_PASSWORD="$PERSONAL_IMAP_PASSWORD" uv run --no-sync imap-mcp
 )
 ```
 
@@ -137,7 +139,7 @@ variable from a secret manager. For example, put 1Password references in a
 local `op.env` file readable only by your user and wrap the command:
 
 ```sh
-op run --env-file=op.env -- uv run imap-mcp
+uv sync --locked && op run --env-file=op.env -- uv run --no-sync imap-mcp
 ```
 
 ## Register with an MCP client
@@ -148,8 +150,11 @@ For a dedicated mail workspace in VS Code, copy the
 [Claude Code workspace template](examples/claude-mail-workspace) and follow
 the [VS Code setup instructions](docs/yandex-setup.ru.md#подключите-claude-code-в-vs-code).
 
+Run `uv sync --locked` in the project directory before supplying mailbox
+passwords to the client. The launch command uses the prepared environment.
+
 ```sh
-claude mcp add imap -- uv run --locked --directory /path/to/EMailMcp imap-mcp
+claude mcp add imap -- uv run --no-sync --directory /path/to/EMailMcp imap-mcp
 ```
 
 Or in `.mcp.json` / your user MCP config:
@@ -159,7 +164,7 @@ Or in `.mcp.json` / your user MCP config:
   "mcpServers": {
     "imap": {
       "command": "uv",
-      "args": ["run", "--locked", "--directory", "/path/to/EMailMcp", "imap-mcp"]
+      "args": ["run", "--no-sync", "--directory", "/path/to/EMailMcp", "imap-mcp"]
     }
   }
 }
@@ -173,7 +178,7 @@ Same command and args in the client's MCP server config
 Either way, the password env vars must be visible to the spawned process:
 export them in the environment the client launches from, or wrap the command
 in your secret injector, e.g. `"command": "op"`,
-`"args": ["run", "--env-file=/path/to/op.env", "--", "uv", "run", ...]`.
+`"args": ["run", "--env-file=/path/to/op.env", "--", "uv", "run", "--no-sync", ...]`.
 
 ## Tools
 

@@ -279,6 +279,8 @@ def tokens_from_response(profile: ProviderProfile, resp: dict, now: float) -> st
             )
     try:
         access_token = _response_text(resp, "access_token")
+        if any(char.isspace() for char in access_token):
+            raise ValueError("invalid access_token")
         if _response_text(resp, "token_type").lower() != "bearer":
             raise ValueError("invalid token_type")
         lifetime = resp["expires_in"]
