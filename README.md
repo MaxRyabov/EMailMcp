@@ -51,6 +51,9 @@ Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 )
 ```
 
+`EDITOR` can be a path to an executable. To pass options to your editor,
+replace the editor line with its full command, such as `code --wait accounts.toml`.
+
 The prompt supplies a password to this one launch. The server waits silently
 for MCP requests on stdin. Press Ctrl+C to stop the example, then register
 the server with your MCP client. If the client starts the server for a password
@@ -75,6 +78,8 @@ enabled = true                          # optional, defaults to true
 Add one `[[account]]` block per mailbox. `enabled = false` keeps an account
 listed but never logs into it. Set `IMAP_MCP_ACCOUNTS=/path/to/accounts.toml`
 to keep the config outside the repo.
+For a key starting with `-`, put `--` before the key and any flags before
+that separator. For example, `uv run --locked imap-mcp auth --trace -- -work`.
 
 ### Yandex OAuth
 

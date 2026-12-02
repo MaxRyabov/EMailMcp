@@ -92,7 +92,9 @@ class OAuthCredential:
         self._now = now or time.time
 
     def _hint(self) -> str:
-        return f"imap-mcp auth {self.account.key}"
+        key = self.account.key
+        account_arg = f"-- {key}" if key.startswith("-") else key
+        return f"imap-mcp auth {account_arg}"
 
     def _status(self, tokens: store.Tokens | None) -> OfflineStatus:
         if tokens is None:
