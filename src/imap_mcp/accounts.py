@@ -107,8 +107,9 @@ def _inline_credential_field(raw: dict) -> str | None:
         value = pending.pop()
         if isinstance(value, dict):
             for key, child in value.items():
-                if key.lower().replace("-", "_") in _INLINE_CREDENTIAL_FIELDS:
-                    return key
+                field = key.strip()
+                if field.lower().replace("-", "_") in _INLINE_CREDENTIAL_FIELDS:
+                    return field
                 if isinstance(child, (dict, list)):
                     pending.append(child)
         else:

@@ -17,7 +17,7 @@ password from the environment. Yandex OAuth tokens use the configured Python
 keyring backend. Use a protected system backend such as Windows Credential
 Locker, macOS Keychain, or Secret Service on Linux. Before authorizing, check
 the selected backend with
-`uv run python -c "import keyring; print(keyring.get_keyring())"`. If it shows
+`uv run --locked python -c "import keyring; print(keyring.get_keyring())"`. If it shows
 `ChainerBackend`, configure a specific protected backend before authorizing.
 A chain can include plaintext storage from `keyrings.alt`. A headless Linux
 session needs access to a credential service. Select a protected backend if
@@ -51,8 +51,10 @@ $EDITOR accounts.toml           # add your accounts
 )
 ```
 
-That's it. Register it with your MCP client (below) and start asking about
-your mail.
+The prompt supplies a password to this one launch. For regular use, register
+the server with your MCP client. If the client starts the server for a password
+account, use a secret manager to supply `PERSONAL_IMAP_PASSWORD` to that launch.
+See [Passwords](#passwords) below.
 
 ## Configure accounts
 
@@ -238,9 +240,8 @@ The process gets a memory limit: a Job Object of 1 GB on Windows, `RLIMIT_AS` of
 not enforce `RLIMIT_AS`. On all platforms, the worker rejects results over
 16,777,216 characters and the server accepts at most 64 MiB from the worker.
 DOCX parts are capped at 50 MB unpacked and parsed without DTDs or entities.
-The last two downloaded
-messages stay in memory for 5 minutes (not those over 25 MB), so reading several
-attachments of one message downloads it once.
+The process keeps up to two downloaded messages in memory for five minutes,
+keyed by message ID. A message that exceeds 25 MiB is skipped by the cache.
 
 Dates use ISO format. Pass `since` as `YYYY-MM-DD`.
 

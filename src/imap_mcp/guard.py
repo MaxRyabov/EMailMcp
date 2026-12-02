@@ -17,6 +17,7 @@ import re
 import ssl
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
+from types import MethodType
 
 from imap_tools import MailBox
 
@@ -128,6 +129,11 @@ class ReadOnlyIMAP4_SSL(TracedIMAP4_SSL):  # noqa: N801 -- mirrors imaplib.IMAP4
         self._response_literal_bytes += size
         return super().read(size)
 
+    @property
+    def response_literal_bytes(self) -> int:
+        """Literal bytes consumed by the most recent command."""
+        return self._response_literal_bytes
+
     def readline(self) -> bytes:
         try:
             # imaplib already limits the size of an individual line.
@@ -195,8 +201,13 @@ class ReadOnlyIMAP4_SSL(TracedIMAP4_SSL):  # noqa: N801 -- mirrors imaplib.IMAP4
         literal = self.literal
         if literal is not None:
             if callable(literal):
-                if name != "AUTHENTICATE":
-                    raise ReadOnlyViolation(command, "callable literal outside AUTHENTICATE")
+                if not (
+                    name == "AUTHENTICATE"
+                    and isinstance(literal, MethodType)
+                    and literal.__func__ is imaplib._Authenticator.process
+                    and type(literal.__self__) is imaplib._Authenticator
+                ):
+                    raise ReadOnlyViolation(command, "callable literal requires SASL encoding")
             elif not isinstance(literal, bytes | bytearray):
                 kind = type(literal).__name__
                 raise ReadOnlyViolation(command, f"unexpected literal type {kind}")

@@ -209,13 +209,14 @@ def test_account_config_refuses_inline_credentials_without_echoing_them(write_co
     "entry",
     [
         'oauth.client_secret = "sample-inline-credential"',
+        'oauth." client_secret " = "sample-inline-credential"',
         'extensions = [{client_secret = "sample-inline-credential"}]',
     ],
 )
 def test_account_config_refuses_nested_credentials_without_echoing_them(write_config, entry):
     write_config(UPSTREAM + entry + "\n")
     error = broken(accounts.load())["work"]
-    assert "client_secret is not allowed" in error
+    assert "client_secret" in error and "is not allowed" in error
     assert "sample-inline-credential" not in error
 
 

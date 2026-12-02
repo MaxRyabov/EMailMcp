@@ -16,6 +16,7 @@ from http.client import HTTPException
 from ..redact import MASK, redact
 
 TIMEOUT = 15
+MAX_RESPONSE_BYTES = 64 * 1024
 _SECRET_FIELDS = frozenset(
     {
         "access_token",
@@ -52,10 +53,9 @@ class NetworkError(Exception):
 class ProviderError(Exception):
     """A 4xx answer carrying an OAuth `error` code."""
 
-    def __init__(self, code: str, description: str | None):
-        super().__init__(f"{code}: {description}" if description else code)
+    def __init__(self, code: str):
+        super().__init__("провайдер отклонил запрос OAuth")
         self.code = code
-        self.description = description
 
 
 def _json(body: bytes) -> dict | None:
@@ -64,17 +64,6 @@ def _json(body: bytes) -> dict | None:
     except (ValueError, RecursionError):
         return None
     return data if isinstance(data, dict) else None
-
-
-def _mask_response(value: object, secret_fields: Collection[str]) -> object:
-    if isinstance(value, dict):
-        return {
-            key: MASK if key.lower() in secret_fields else _mask_response(child, secret_fields)
-            for key, child in value.items()
-        }
-    if isinstance(value, list):
-        return [_mask_response(child, secret_fields) for child in value]
-    return value
 
 
 def post_form(
@@ -105,34 +94,36 @@ def post_form(
         trace(redact(f"HTTP > POST {url} {urllib.parse.urlencode(visible, safe='*')}"))
     try:
         with opener.open(request, timeout=TIMEOUT) as resp:
-            status, payload = resp.status, resp.read()
+            status, payload = resp.status, resp.read(MAX_RESPONSE_BYTES + 1)
     # HTTPError is a subclass of URLError and carries the provider's answer.
     except urllib.error.HTTPError as e:
         try:
-            status, payload = e.code, e.read()
+            with e:
+                status, payload = e.code, e.read(MAX_RESPONSE_BYTES + 1)
         except (TimeoutError, OSError, HTTPException) as read_error:
             raise NetworkError(host, type(read_error).__name__) from None
     except urllib.error.URLError as e:
         reason = e.reason
-        kind = type(reason).__name__ if isinstance(reason, BaseException) else str(reason)
+        kind = type(reason).__name__ if isinstance(reason, BaseException) else type(e).__name__
         raise NetworkError(host, kind) from None
     # HTTPException: e.g. IncompleteRead when the connection drops mid-body.
     except (TimeoutError, OSError, HTTPException) as e:
         raise NetworkError(host, type(e).__name__) from None
+    if len(payload) > MAX_RESPONSE_BYTES:
+        raise NetworkError(host, f"HTTP {status}: ответ больше 64 КиБ")
     data = _json(payload)
     if trace:
-        # Mask the entire value even if a known secret field comes back as an array or object.
-        visible_response = "ответ не JSON-объект"
-        if data is not None:
-            names = _SECRET_FIELDS.union(key.lower() for key in secret_fields)
-            try:
-                visible_response = json.dumps(_mask_response(data, names), ensure_ascii=False)
-            except RecursionError:
-                visible_response = "тело ответа слишком глубоко вложено"
-        trace(redact(f"HTTP < {status} {visible_response}"))
+        # Provider text can echo encoded credentials in any field. Report only timing metadata.
+        metadata = []
+        if data is not None and 200 <= status < 300:
+            for name in ("interval", "expires_in"):
+                value = data.get(name)
+                if type(value) is int and 0 < value <= 2**63 - 1:
+                    metadata.append(f"{name}={value}")
+        trace(" ".join([f"HTTP < {status}", *metadata]))
 
     if 400 <= status < 500 and data is not None and isinstance(data.get("error"), str):
-        raise ProviderError(data["error"], data.get("error_description"))
+        raise ProviderError(data["error"])
     if status >= 300:
         raise NetworkError(host, f"HTTP {status}")
     if data is None:

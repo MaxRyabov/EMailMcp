@@ -21,6 +21,7 @@ class ProviderProfile:
     device_grant_type: str
     device_code_param: str
     verification_url_field: str
+    verification_urls: tuple[str, ...]
     device_code_max_seconds: int
     # Codes that keep the poll going; the value is how many seconds to add to the interval.
     pending_errors: Mapping[str, int]
@@ -61,6 +62,7 @@ YANDEX = ProviderProfile(
     device_grant_type="device_code",
     device_code_param="code",
     verification_url_field="verification_url",
+    verification_urls=("https://oauth.yandex.ru/device", "https://oauth.yandex.com/device"),
     device_code_max_seconds=600,
     # Read-only mappings: the profile is shared by every account.
     pending_errors=MappingProxyType({"authorization_pending": 0, "slow_down": 5}),

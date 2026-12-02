@@ -343,6 +343,20 @@ def test_callable_literal_allowed_for_authenticate(sockets):
     assert box.client.state == "AUTH"
 
 
+def test_raw_callable_literal_is_rejected_before_authenticate_is_sent(sockets):
+    class Callback:
+        def respond(self, _):
+            return b"fixture"
+
+    client = guard.ReadOnlyIMAP4_SSL("imap.example.com")
+    sock = sockets[-1]
+    client.literal = Callback().respond
+    assert_rejected(
+        client, sock, lambda: client._simple_command("AUTHENTICATE", "PLAIN"), match="SASL"
+    )
+    assert b"AUTHENTICATE" not in verbs(sock)
+
+
 def test_rejected_append_never_sends_its_literal(client, sock):
     message = b"Subject: planted\r\n\r\nbody"
     assert_rejected(client, sock, lambda: client.append("INBOX", None, None, message))

@@ -46,7 +46,7 @@
 ## Войдите и проверьте доступ
 
 Перед авторизацией проверьте выбранное хранилище командой
-`uv run python -c "import keyring; print(keyring.get_keyring())"`.
+`uv run --locked python -c "import keyring; print(keyring.get_keyring())"`.
 Подойдут Windows Credential Locker, macOS Keychain или Secret Service
 в Linux. Если команда показывает `ChainerBackend` или `PlaintextKeyring`,
 до авторизации выберите одно защищённое хранилище. В цепочку может входить
@@ -62,7 +62,8 @@ uv run imap-mcp verify-readonly yandex
 
 Для входа откройте ссылку из терминала и проверьте адрес страницы
 Яндекса, прежде чем вводить код. Яндекс документирует
-`https://oauth.yandex.ru/device` для этого способа входа. Затем подтвердите
+`https://oauth.yandex.ru/device` и `https://oauth.yandex.com/device` для этого
+способа входа. Затем подтвердите
 доступ к нужному ящику. `status` проверяет реальный вход и показывает `ok`
 при успехе. `status --offline` проверяет локальную конфигурацию и срок токена
 без подключения.

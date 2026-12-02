@@ -181,12 +181,7 @@ class DeviceCode:
 
 
 def _fatal(profile: ProviderProfile, e: http.ProviderError) -> AuthFailed:
-    text = profile.fatal_errors.get(e.code)
-    if text is None:
-        text = f"неизвестный ответ провайдера: {e.code}"
-        if e.description:
-            text += f" ({e.description})"
-    return AuthFailed(text)
+    return AuthFailed(profile.fatal_errors.get(e.code, "неизвестный ответ провайдера OAuth"))
 
 
 def _response_text(response: dict, field: str) -> str:
@@ -220,6 +215,8 @@ def request_device_code(
         raise AuthFailed(str(e)) from None
     except (KeyError, TypeError, ValueError, OverflowError):
         raise AuthFailed("провайдер вернул неполный ответ на запрос кода устройства") from None
+    if dc.verification_url not in profile.verification_urls:
+        raise AuthFailed("провайдер вернул неизвестный адрес страницы авторизации")
     if dc.interval <= 0 or not 0 < dc.expires_in <= profile.device_code_max_seconds:
         raise AuthFailed("провайдер вернул неверный интервал опроса или срок действия кода")
     register(dc.device_code)
@@ -271,7 +268,7 @@ def tokens_from_response(profile: ProviderProfile, resp: dict, now: float) -> st
         granted = str(resp["scope"])
         if set(granted.split()) != set(profile.scope.split()):
             raise AuthFailed(
-                f"провайдер выдал права «{granted}» вместо «{profile.scope}», токен не сохранён"
+                f"провайдер выдал права, отличные от «{profile.scope}», токен не сохранён"
             )
     try:
         access_token = _response_text(resp, "access_token")
@@ -396,7 +393,14 @@ def forget(account: Account, out: Callable[[str], None], trace: Trace = None) ->
                 },
                 trace,
             )
-        except (http.ProviderError, http.NetworkError) as e:
+        except http.ProviderError as e:
+            detail = (
+                "unsupported_token_type"
+                if e.code == "unsupported_token_type"
+                else _fatal(profile, e)
+            )
+            out(f"отзыв не удался ({detail}); {manual}")
+        except http.NetworkError as e:
             out(f"отзыв не удался ({e}); {manual}")
         else:
             if response.get("status") == "ok":

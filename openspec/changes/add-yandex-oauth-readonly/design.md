@@ -112,7 +112,7 @@
 
 При нарушении — `self.literal = None`, соединение помечается непригодным, `shutdown()`, `ReadOnlyViolation`.
 
-Литерал (`self.literal`) по содержимому не проверяется: его длина объявлена, команду он завершить не может. Callable-литералы допускаются только в `authenticate()` из `imaplib`; охранник отклоняет callable `self.literal` для любой команды, кроме `AUTHENTICATE` `[S1]`.
+Байтовый литерал (`self.literal`) передаётся с объявленной длиной. Для `AUTHENTICATE` охранник допускает штатный обработчик `imaplib`, который кодирует продолжение SASL `[S1]`.
 
 `ReadOnlyMailBox` передаёт `timeout=30`. Тест-канарейка следит за сигнатурами `_command` и `_get_mailbox_client`.
 

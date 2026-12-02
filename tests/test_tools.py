@@ -466,6 +466,23 @@ def test_get_email_very_large_message(mail):
     assert not any(b"BODY.PEEK[]" in c for c in mail["alpha"].fetches)
 
 
+@pytest.mark.parametrize("tool", ["get_email", "get_attachment_text"])
+def test_cache_size_uses_downloaded_bytes_when_provider_underreports(mail, monkeypatch, tool):
+    monkeypatch.setattr(server.cache, "max_bytes", 512)
+    mailbox = mail["alpha"]
+    stored = mailbox.add(
+        make_message(text="x" * 2048, attachments=[("sample.txt", "text/plain", b"text", False)]),
+        size=1,
+    )
+    validity = mailbox.folders["INBOX"].uidvalidity
+    params = {"id": ids.make("alpha", "INBOX", validity, stored.uid)}
+    if tool == "get_attachment_text":
+        params["index"] = 0
+
+    assert not call(tool, params).is_error
+    assert server.cache.get(("alpha", "INBOX", validity, stored.uid)) is None
+
+
 def test_get_email_attachment_metadata(mail):
     pdf = b"%PDF-1.4\n" + b"0" * 300 * 1024  # spec: invoice.pdf of 300 KB and a logo
     mail["alpha"].add(

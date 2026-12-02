@@ -209,19 +209,19 @@ def rows(
     return out
 
 
-def fetch_message(box: MailBox, mid: ids.MessageId) -> tuple[MailMessage, bool]:
-    """The message by id and whether it was downloaded whole (not over 40 MB)."""
+def fetch_message(box: MailBox, mid: ids.MessageId) -> tuple[MailMessage, int | None]:
+    """The message and its cache size, or None for a headers-only result."""
     if examine(box, mid.folder) != mid.uidvalidity:
         raise MailError("список устарел, повторите list_emails/search_emails")
     head = _fetch(box, [mid.uid], headers_only=True).get(mid.uid)
     if head is None:
         raise MailError("письмо не найдено: удалено или перемещено")
     if head.size_rfc822 > BODY_MAX_SIZE:
-        return head, False
+        return head, None
     msg = _fetch(box, [mid.uid], headers_only=False).get(mid.uid)
     if msg is None:
         raise MailError("письмо не найдено: удалено или перемещено")
-    return msg, True
+    return msg, max(head.size_rfc822, msg.size_rfc822, box.client.response_literal_bytes)
 
 
 def message_header_fields(msg: MailMessage, mid: ids.MessageId) -> dict:

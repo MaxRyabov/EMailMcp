@@ -11,8 +11,10 @@ class _Response:
         self.status = status
         self._body = body
 
-    def read(self):
-        body, self._body = self._body, b""  # a real response body is read once
+    def read(self, size=-1):
+        if size < 0:
+            size = len(self._body)
+        body, self._body = self._body[:size], self._body[size:]
         return body
 
     def __enter__(self):

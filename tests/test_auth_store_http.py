@@ -141,7 +141,8 @@ def test_4xx_with_error_is_provider_error(opener):
     opener.script[URL] = [reply(400, body)]
     with pytest.raises(http.ProviderError) as e:
         http.post_form(URL, {})
-    assert (e.value.code, e.value.description) == ("invalid_grant", "Code has expired")
+    assert e.value.code == "invalid_grant"
+    assert "Code has expired" not in str(e.value)
 
 
 @pytest.mark.parametrize(
@@ -152,7 +153,7 @@ def test_4xx_with_error_is_provider_error(opener):
         (reply(200, b"<html>captive portal</html>"), "ответ не JSON"),
         (TimeoutError("timed out"), "TimeoutError"),
         (urllib.error.URLError(ConnectionRefusedError()), "ConnectionRefusedError"),
-        (urllib.error.URLError("getaddrinfo failed"), "getaddrinfo failed"),
+        (urllib.error.URLError("getaddrinfo failed"), "URLError"),
         (http_client.IncompleteRead(b"{", 10), "IncompleteRead"),
     ],
 )
@@ -186,16 +187,19 @@ def test_trace_is_redacted(opener):
     assert "y0_secret-access-token" not in joined
 
 
-def test_trace_masks_complete_malformed_oauth_secret_field(opener):
+def test_trace_projects_only_http_status_and_numeric_timing(opener):
     response = {
         "access_token": {"first": "mock credential", "second": "mock credential suffix"},
         "wrapper": [{"refresh_token": ["mock credential in nested field"]}],
+        "provider_extension": "mock+credential%2Fvalue",
+        "expires_in": 300,
+        "interval": "unexpected text",
     }
     opener.script[URL] = [reply(200, response)]
     lines = []
 
     assert http.post_form(URL, {}, lines.append) == response
-    assert lines[1] == 'HTTP < 200 {"access_token": "***", "wrapper": [{"refresh_token": "***"}]}'
+    assert lines[1] == "HTTP < 200 expires_in=300"
 
 
 def test_trace_only_reports_status_for_non_json_body(opener):
@@ -205,7 +209,19 @@ def test_trace_only_reports_status_for_non_json_body(opener):
     with pytest.raises(http.NetworkError, match="ответ не JSON"):
         http.post_form(URL, {}, lines.append)
 
-    assert lines[1] == "HTTP < 200 ответ не JSON-объект"
+    assert lines[1] == "HTTP < 200"
+
+
+@pytest.mark.parametrize("status", [200, 400])
+def test_response_larger_than_limit_is_rejected_before_parsing_or_tracing(opener, status):
+    response = {"error": "invalid_grant", "padding": "x" * http.MAX_RESPONSE_BYTES}
+    opener.script[URL] = [reply(status, response)]
+    lines = []
+
+    with pytest.raises(http.NetworkError, match=f"HTTP {status}: ответ больше 64 КиБ"):
+        http.post_form(URL, {}, lines.append)
+
+    assert len(lines) == 1 and lines[0].startswith("HTTP >")
 
 
 def test_trace_masks_standard_oauth_form_secrets(opener):

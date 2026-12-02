@@ -307,10 +307,28 @@ def test_fatal_provider_errors(account, opener, sockets, code, text):
 
 
 def test_unknown_error_code_is_fatal(account, opener, sockets):
-    weird = reply(400, {"error": "weird_new_code", "error_description": "Something new"})
+    weird = reply(400, {"error": "weird_new_code", "error_description": "encoded%2Fexample"})
     with pytest.raises(oauth.AuthFailed) as e:
         authorize(account, opener, weird)
-    assert str(e.value) == "неизвестный ответ провайдера: weird_new_code (Something new)"
+    assert str(e.value) == "неизвестный ответ провайдера OAuth"
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "http://oauth.yandex.ru/device",
+        "https://login.example.invalid/device",
+        "https://oauth.yandex.ru/device?continue=elsewhere",
+    ],
+)
+def test_device_code_rejects_unexpected_verification_address(account, opener, address):
+    opener.script[YANDEX.device_code_url] = [
+        reply(200, dict(DEVICE_CODE_RESPONSE, verification_url=address))
+    ]
+    lines = []
+    with pytest.raises(oauth.AuthFailed, match="неизвестный адрес страницы авторизации"):
+        oauth.authorize(account, lines.append)
+    assert lines == [] and len(opener.requests) == 1
 
 
 @pytest.mark.parametrize("scope", ["login:email", "mail:imap_ro mail:imap_full"])
