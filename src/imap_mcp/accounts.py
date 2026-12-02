@@ -160,15 +160,22 @@ def _parse(raw: object) -> Account:
             raise AccountConfigError("missing client_id")
         profile = PROVIDERS[provider]
         host = host or profile.imap_host
-        port = port or profile.imap_port
+        if port is None:
+            port = profile.imap_port
     elif not isinstance(password_env, str) or not password_env:
         raise AccountConfigError("missing password_env")
     if not isinstance(host, str) or not host:
         raise AccountConfigError("missing host")
+    if port is None:
+        port = 993
+    if isinstance(port, bool) or not isinstance(port, (int, str)):
+        raise AccountConfigError("invalid port")
     try:
-        port = int(port or 993)
-    except (TypeError, ValueError):
+        port = int(port)
+    except ValueError:
         raise AccountConfigError("invalid port") from None
+    if not 1 <= port <= 65535:
+        raise AccountConfigError("invalid port")
     if auth == "oauth":
         # Use the same DNS name for the authorization check, socket and TLS SNI.
         host = host.lower().removesuffix(".") if host.isascii() else host

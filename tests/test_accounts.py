@@ -202,6 +202,23 @@ def test_non_string_oauth_provider_does_not_break_other_accounts(write_config, p
     assert accounts.get_account("work").auth == "password"
 
 
+@pytest.mark.parametrize("port", ["true", "false", "993.7", "inf", "0", "65536"])
+def test_invalid_port_does_not_break_other_accounts(write_config, port):
+    write_config(
+        UPSTREAM
+        + '\n[[account]]\nkey = "y"\nemail = "me@yandex.ru"\nauth = "oauth"\n'
+        + f'oauth_provider = "yandex"\nclient_id = "c"\nport = {port}\n'
+    )
+    registry = accounts.load()
+    assert broken(registry)["y"] == "config-error: invalid port"
+    assert accounts.get_account("work").auth == "password"
+
+
+def test_port_accepts_existing_numeric_string(write_config):
+    write_config(UPSTREAM + 'port = "1993"\n')
+    assert accounts.get_account("work").port == 1993
+
+
 @pytest.mark.parametrize(
     "field",
     [
