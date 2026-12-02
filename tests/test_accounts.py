@@ -68,6 +68,17 @@ def test_invalid_toml_is_a_config_error_with_path(write_config):
     assert str(path) in str(e.value)
 
 
+def test_invalid_toml_error_does_not_echo_quoted_table_name(write_config):
+    identifier = "synthetic-secret-in-table-name"
+    path = write_config(f'["{identifier}"]\nfirst = 1\n["{identifier}"]\nsecond = 2\n')
+
+    with pytest.raises(accounts.ConfigError, match="not valid TOML") as error:
+        accounts.load()
+
+    assert str(path) in str(error.value)
+    assert identifier not in str(error.value)
+
+
 def test_example_config_is_loadable(monkeypatch):
     example = accounts.DEFAULT_CONFIG_PATH.parent / "accounts.example.toml"
     monkeypatch.setenv("IMAP_MCP_ACCOUNTS", str(example))

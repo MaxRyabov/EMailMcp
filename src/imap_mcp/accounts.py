@@ -255,8 +255,9 @@ def load() -> Registry:
         with path.open("rb") as fh:
             stamp = _config_stamp(os.fstat(fh.fileno()))
             raw = tomllib.load(fh)
-    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
-        raise ConfigError(f"account config {path} is not valid TOML: {e}") from None
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError):
+        # Parser diagnostics can include identifiers copied from the account file.
+        raise ConfigError(f"account config {path} is not valid TOML") from None
     except OSError as e:
         raise ConfigError(f"cannot read account config {path}: {type(e).__name__}") from None
     registry = parse(path, raw)

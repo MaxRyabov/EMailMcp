@@ -35,11 +35,11 @@ covers multiple providers with the same read-only code path.
 Requires Python 3.12+ and [uv](https://docs.astral.sh/uv/).
 
 ```bash
-git clone https://github.com/MaxRyabov/EMailMcp
-cd EMailMcp
-cp accounts.example.toml accounts.toml
-$EDITOR accounts.toml           # add your accounts
 (
+  git clone https://github.com/MaxRyabov/EMailMcp || exit 1
+  cd EMailMcp || exit 1
+  cp accounts.example.toml accounts.toml || exit 1
+  "${EDITOR:-vi}" accounts.toml || exit 1   # add your accounts
   printf 'IMAP app password: '
   IFS= read -rs PERSONAL_IMAP_PASSWORD || exit 1
   printf '\n'
