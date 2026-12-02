@@ -79,9 +79,10 @@ password_env = "PERSONAL_IMAP_PASSWORD" # env var holding the password
 enabled = true                          # optional, defaults to true
 ```
 
-Add one `[[account]]` block per mailbox. `enabled = false` keeps an account
-listed but never logs into it. Set `IMAP_MCP_ACCOUNTS=/path/to/accounts.toml`
-to keep the config outside the repo.
+Add one `[[account]]` block per mailbox. `enabled = false` keeps the account
+listed as disabled and skips its live status check and mail tools. An explicit
+`auth` or `forget` command can still manage its OAuth credentials. Set
+`IMAP_MCP_ACCOUNTS=/path/to/accounts.toml` to keep the config outside the repo.
 For a key starting with `-`, put `--` before the key and any flags before
 that separator. For example, `uv run --locked imap-mcp auth --trace -- -work`.
 
@@ -217,7 +218,7 @@ Both return an object; one row per message:
 ```
 
 `limit` is per account, 25 by default, at most 100 (`limit_capped` says it was
-cut). Messages over 128 KB get `snippet: null` and are not downloaded. The
+cut). Messages over 128 KiB get `snippet: null` and are not downloaded. The
 snippet fetch reads at most 3 MiB of IMAP literals per command. If the server
 exceeds that limit, the list still returns headers with `snippet: null`. The
 answer stays under 45 000 characters; the oldest rows are dropped first
@@ -245,15 +246,15 @@ refused as `type mismatch`. Windows like `get_email`. A PDF locked only by an
 owner password is read with `note: "owner-password protected"`; a scan without a
 text layer gives an empty `text` and a note, there is no OCR. A damaged page is
 skipped and listed in `note` as `unreadable pages`. Errors: `unsupported
-type`, `too large` (over 15 MB), `encrypted`, `unsafe xml`, `timeout`, `memory
+type`, `too large` (over 15 MiB), `encrypted`, `unsafe xml`, `timeout`, `memory
 limit`.
 
 PDF and DOCX are parsed in a separate process per call, killed after 30 seconds.
-The process gets a memory limit: a Job Object of 1 GB on Windows, `RLIMIT_AS` of
-2 GB on Linux. **macOS has no process memory limit** because its kernel does
+The process gets a memory limit: a Job Object of 1 GiB on Windows, `RLIMIT_AS` of
+2 GiB on Linux. **macOS has no process memory limit** because its kernel does
 not enforce `RLIMIT_AS`. On all platforms, the worker rejects results over
 16,777,216 characters and the server accepts at most 64 MiB from the worker.
-DOCX parts are capped at 50 MB unpacked and parsed without DTDs or entities.
+DOCX parts are capped at 50 MiB unpacked and parsed without DTDs or entities.
 The process keeps up to two downloaded messages in memory for five minutes,
 keyed by message ID. A message that exceeds 25 MiB is skipped by the cache.
 
